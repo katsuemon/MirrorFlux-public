@@ -1,8 +1,5 @@
-using System;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 
 namespace MirrorFlux.Services;
@@ -84,16 +81,21 @@ public sealed class WindowsPdfDocument : IDisposable
     private IntPtr _pdfDoc;
     private IntPtr _inputStream;
     private bool _disposed;
+    // Windows.Data.Pdf が JBIG2 のマスクを誤って描くスキャン PDF のページを自前で描く。最初の描画で一度だけ調べる。
+    private readonly Lazy<ScannedPdfRenderer?> _scannedRenderer;
 
     public uint PageCount { get; }
     public bool IsPasswordProtected { get; }
 
-    private WindowsPdfDocument(IntPtr pdfDoc, IntPtr inputStream, uint pageCount, bool isPasswordProtected)
+    private WindowsPdfDocument(IntPtr pdfDoc, IntPtr inputStream, uint pageCount, bool isPasswordProtected, string filePath)
     {
         _pdfDoc = pdfDoc;
         _inputStream = inputStream;
         PageCount = pageCount;
         IsPasswordProtected = isPasswordProtected;
+        _scannedRenderer = new Lazy<ScannedPdfRenderer?>(
+            () => isPasswordProtected ? null : ScannedPdfRenderer.TryCreate(filePath, pageCount),
+            LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     /// <summary>
@@ -175,7 +177,7 @@ public sealed class WindowsPdfDocument : IDisposable
                 }
 
                 // 文書とストリームの所有を新しいオブジェクトへ移し、下の後片付けで解放しないようにする。
-                var result = new WindowsPdfDocument(pdfDoc, inputStream, pageCount, isPasswordProtected != 0);
+                var result = new WindowsPdfDocument(pdfDoc, inputStream, pageCount, isPasswordProtected != 0, Path.GetFullPath(filePath));
                 pdfDoc = IntPtr.Zero;
                 inputStream = IntPtr.Zero;
                 return result;
@@ -290,6 +292,14 @@ public sealed class WindowsPdfDocument : IDisposable
                     }
                 }
 
+                // JBIG2 のマスクを Windows が誤って描くページは、同じ大きさで自前で描く。対象外なら Windows で描く。
+                var (scannedWidth, scannedHeight) = ResolveOutputSize(targetWidth, targetHeight, pageSize);
+                var scanned = _scannedRenderer.Value?.TryRender(pageIndex, (int)scannedWidth, (int)scannedHeight, cancellationToken);
+                if (scanned is not null)
+                {
+                    return ((BitmapSource?)scanned, pageSize);
+                }
+
                 // ディスクに書かず、メモリ上の IStream を IRandomAccessStream にしてそこへ直接描画する。
                 if (CreateStreamOnHGlobal(IntPtr.Zero, true, out comStream) < 0 || comStream == IntPtr.Zero)
                 {
@@ -323,8 +333,7 @@ public sealed class WindowsPdfDocument : IDisposable
                         uint actualHeight = targetHeight;
                         if (actualWidth == 0 && actualHeight > 0 && pageSize.Height > 0)
                         {
-                            double aspect = pageSize.Width / (double)pageSize.Height;
-                            actualWidth = (uint)Math.Clamp(actualHeight * aspect, 64.0, 4096.0);
+                            actualWidth = ResolveOutputSize(0, actualHeight, pageSize).Width;
                         }
                         if (actualWidth > 0) putDestWidth(options, actualWidth);
                         if (actualHeight > 0) putDestHeight(options, actualHeight);
@@ -403,6 +412,22 @@ public sealed class WindowsPdfDocument : IDisposable
                 if (pageUnk != IntPtr.Zero) Marshal.Release(pageUnk);
             }
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// 描画する画像の大きさ（ピクセル）を決める。片方が0なら、もう片方とページの縦横比から決める（幅は64〜4096）。
+    /// 両方0ならページの大きさ（DIP）を使う。
+    /// </summary>
+    private static (uint Width, uint Height) ResolveOutputSize(uint targetWidth, uint targetHeight, PdfPageSize pageSize)
+    {
+        double aspect = pageSize.Height > 0 ? pageSize.Width / (double)pageSize.Height : 612.0 / 792.0;
+        if (targetWidth == 0 && targetHeight == 0)
+        {
+            return ((uint)Math.Max(1, Math.Round(pageSize.Width)), (uint)Math.Max(1, Math.Round(pageSize.Height)));
+        }
+        if (targetWidth == 0) return ((uint)Math.Clamp(targetHeight * aspect, 64.0, 4096.0), targetHeight);
+        if (targetHeight == 0) return (targetWidth, (uint)Math.Clamp(targetWidth / aspect, 64.0, 4096.0));
+        return (targetWidth, targetHeight);
     }
 
     /// <summary>

@@ -50,7 +50,7 @@ public sealed class VgmPlaybackBackend : IMusicPlaybackBackend
     public static MusicPlaybackSnapshot MapSnapshot(VgmVisualSnapshot source) => new()
     {
         IsPlaying = source.IsPlaying, IsPaused = source.IsPaused,
-        FmCoreName = source.FmCoreName, ExtDeviceName = source.ExtDeviceName,
+        SoundCoreName = source.SoundCoreName, ExtDeviceName = source.ExtDeviceName,
         CurrentTime = source.CurrentTime, TotalTime = source.TotalTime, LoopDuration = source.LoopDuration, LoopCount = source.LoopCount,
         Title = source.Title, GameTitle = source.GameTitle, Author = source.Author,
         SystemName = source.SystemName, FormatName = "VGM",

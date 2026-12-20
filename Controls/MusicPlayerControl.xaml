@@ -154,8 +154,8 @@
   <local:MusicSevenSegmentDisplay x:Name="LoopCountSevenSegment" Grid.Column="2"
    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,390"
    LabelLine1="LOOP" LabelLine2="COUNTS" />
-  <local:MusicCoreDisplay x:Name="FmCoreText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-   Margin="0,0,0,363" Height="19" Text="—" />
+  <local:MusicCoreDisplay x:Name="SoundCoreText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+   Margin="0,0,0,363" Height="19" Text="—" LabelLine1="SOUND" LabelLine2="CORE" />
   <local:MusicCoreDisplay x:Name="ExtDeviceText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
    Margin="0,0,0,336" Height="19" Text="—" LabelLine1="EXT" LabelLine2="DEVICE" />
   <!-- 中央列下部。スペクトラム、周波数目盛り、ベロシティのレベルメーター、パン、ノート番号。 -->
@@ -165,7 +165,7 @@
     Foreground="{DynamicResource AccentText}" HorizontalAlignment="Right" VerticalAlignment="Top" />
    <local:MusicMeterDisplay x:Name="SpectrumDisplay" Grid.Row="2"
     ShowPeakDockSegment="True" HiddenTopSegments="0" DisplayScale="1.5" FillPlotHeight="True" ChannelGapPixels="2"
-    OuterEdgeReferenceChannels="16" OuterEdgeReferenceGapPixels="3" />
+    OuterEdgeReferenceChannels="16" OuterEdgeReferenceGapPixels="3" PeakHoldFrames="48" PeakFallPerFrame="0.01" />
    <local:MusicFrequencyRulerDisplay x:Name="SpectrumFrequencyRuler" Grid.Row="3" Height="14"
     MinimumFrequency="10" MaximumFrequency="22050" ReferenceChannels="16" ReferenceGapPixels="3" />
    <Grid x:Name="VelocityHeader" Grid.Row="4" Height="14" ClipToBounds="True">
@@ -178,7 +178,8 @@
      Foreground="{DynamicResource AccentText}" HorizontalAlignment="Right" VerticalAlignment="Top" />
    </Grid>
    <local:MusicMeterDisplay x:Name="ViewerLevelDisplay" Grid.Row="5"
-    ShowPeakDockSegment="True" HiddenTopSegments="0" DisplayScale="1.5" FillPlotHeight="True" ChannelGapPixels="3" />
+    ShowPeakDockSegment="True" HiddenTopSegments="0" DisplayScale="1.5" FillPlotHeight="True" ChannelGapPixels="3"
+    PeakHoldFrames="48" PeakFallPerFrame="0.01" />
    <local:MusicPanDisplay x:Name="ViewerPanDisplay" Grid.Row="6" DisplayScale="1.5" />
    <local:MusicNoteNumberDisplay x:Name="ViewerNoteDisplay" Grid.Row="7" Height="14" />
   </Grid>

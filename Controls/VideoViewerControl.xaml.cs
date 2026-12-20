@@ -122,6 +122,26 @@ public partial class VideoViewerControl : UserControl, IViewerControl
         _timer.Start();
     }
 
+    /// <summary>
+    /// PCがスリープに入る前に一時停止する。読み込み中なら、開けたときに再生しないようにする。
+    /// 復帰後に表示が固まらないようにするため。自動では再開しない。止めたら true。
+    /// </summary>
+    public bool PauseForSuspend()
+    {
+        if (_closed) return false;
+        bool wasPlaying = _playing || (!_opened && _playWhenOpened);
+        _playWhenOpened = false;
+        if (!_playing) return wasPlaying;
+        try { Video.Pause(); } catch (Exception ex) { Fail(ex); return true; }
+        _playing = false;
+        _timer.Stop();
+        UpdateStatus();
+        return true;
+    }
+
+    /// <summary>今再生中か（テスト用）。</summary>
+    internal bool IsPlaying => _playing;
+
     /// <summary>最後まで再生したら再生終了の状態にする。</summary>
     private void OnMediaEnded(object sender, RoutedEventArgs e)
     {
@@ -201,7 +221,7 @@ public partial class VideoViewerControl : UserControl, IViewerControl
     {
         Key key = e.NormalizedKey();
         var binding = _bindings.LastOrDefault(b => b.InputKey == key && b.Modifiers == Keyboard.Modifiers);
-        if (binding == null) return false;
+        if (binding == null) return true;
         if (!e.IsRepeat || binding.Command is "backward1" or "forward1" or "backward" or "forward" or "volumedown" or "volumeup")
             ExecuteAction(binding.Command);
         return true;
@@ -229,9 +249,7 @@ public partial class VideoViewerControl : UserControl, IViewerControl
             {
                 case "close": CloseRequested?.Invoke(this, EventArgs.Empty); return;
                 case "help":
-                    HelpText.Text = "動画ビューアー\nWindowsの再生機能を使用します。\n\n" + string.Join("\n", _bindings
-                        .GroupBy(b => (b.Number, b.InputKey, b.Modifiers)).Select(g => g.Last())
-                        .Where(b => b.Command != "none").Select(b => ViewerFunctionBindings.Format(b) + "  " + ViewerFunctionBindings.FindAction("video", b.Command)?.Label));
+                    HelpText.Text = "動画ビューアー\nWindowsの再生機能を使用します。\n\n" + KeyBindingDisplay.ViewerHelp(_bindings, "video");
                     HelpPanel.Visibility = HelpPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
                     break;
                 case "playpause":

@@ -405,8 +405,9 @@ namespace MirrorFlux.Services.Vgm
                                 _sccMonitors.ElementAtOrDefault(first >> 7)?.WriteScc(first & 0x7f, second, (byte)value);
                                 if (first < 0x80) _additional.Write("K051649", first, second, value);
                             }
-                            else if (cmd == 0xd3) _additional.Write("K054539", 0, (first & 0x7f) << 8 | second, value);
-                            else if (cmd == 0xd4) _additional.Write("C140", 0, (first & 0x7f) << 8 | second, value);
+                            // ?1???????????2???????1???????2????????????????
+                            else if (cmd == 0xd3) _additional.Write(first >= 0x80 ? "K054539 #2" : "K054539", 0, (first & 0x7f) << 8 | second, value);
+                            else if (cmd == 0xd4) _additional.Write(first >= 0x80 ? "C140 #2" : "C140", 0, (first & 0x7f) << 8 | second, value);
                             else _es5503Monitors.ElementAtOrDefault(first >> 7)?.Write(second, (byte)value);
                         }
                         break;
@@ -613,7 +614,6 @@ namespace MirrorFlux.Services.Vgm
                 else if (reg >= 0x60 && reg <= 0x7F)
                 {
                     int ch = (reg - 0x60) & 0x07;
-                    int slot = (reg - 0x60) >> 3;
                     int tl = val & 0x7F;
                     double vol = Math.Max(0.0, 1.0 - (tl / 96.0));
                     var state = _opmStates[ch];

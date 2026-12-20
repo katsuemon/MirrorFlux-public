@@ -1,10 +1,4 @@
-using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
 using MirrorFlux.Input;
 using MirrorFlux.Models;
 using MirrorFlux.Services;
@@ -181,46 +175,30 @@ public sealed partial class MainViewModel
             return;
         }
 
-        // 親フォルダーの項目なら一つ上へ戻る。
-        if (selected.IsParent)
-        {
-            await GoParentAsync();
-            return;
-        }
-
-        // フォルダーならその中へ移動する。
-        if (selected.IsDirectory)
-        {
-            AddLog($"フォルダ移動: {selected.FullPath}", "ACT");
-            await LoadPaneAsync(ActivePane, selected.FullPath);
-            return;
-        }
-
-        // アーカイブファイル（.zip、.lha、.7z など）はその中を表示する。読み込み前にログとLoading表示を出す。
-        if (ArchiveService.IsSupportedArchiveExtension(Path.GetExtension(selected.FullPath)))
-        {
-            AddLog($"アーカイブ内表示: {selected.FullPath}", "ACT");
-            await LoadPaneAsync(ActivePane, selected.FullPath);
-            return;
-        }
+        // 親フォルダーなら一つ上へ、フォルダーならその中へ移動する。
+        if (await TryEnterFolderAsync(selected)) return;
 
         // 拡張子と修飾キーに合う拡張子設定を探し、あればそのコマンドを実行する。
         string ext = Path.GetExtension(selected.FullPath).ToLowerInvariant();
-        var binding = _settings.ExtBindings.FirstOrDefault(b =>
-            string.Equals(b.Extension, ext, StringComparison.OrdinalIgnoreCase) && b.Modifiers == modifiers);
+        var binding = ExtensionBindings.Resolve(_settings.ExtBindings, ext, modifiers);
 
         if (binding is not null)
         {
-            await ExecuteAsync(new ResolvedCommand(binding.Command, 0, modifiers));
+            // 関連付け命令は再度拡張子解決へ戻さずWindowsへ渡す。
+            if (binding.Command == AppCommand.ExtExecWindows) await ExecuteWindowsAssociationAsync(selected);
+            else if (binding.Command == AppCommand.ExtExec)
+                StatusMessage = "拡張子の実行命令に &extexec; は指定できません。";
+            else await ExecuteAsync(new ResolvedCommand(binding.Command, 0, modifiers));
             return;
         }
 
-        // 設定がなく関連付け実行でもなければ、Shift+Enter を案内する。
+        // 設定がなければ未登録として扱い、明示された関連付け命令だけWindowsへ渡す。
         if (!launchWithWindowsIfUnmapped)
         {
             string extensionLabel = string.IsNullOrEmpty(ext) ? "(拡張子なし)" : ext;
             AddLog($"拡張子実行設定がありません: {extensionLabel} ({selected.Name})", "WARN");
-            StatusMessage = $"未登録の拡張子です: {extensionLabel} (Shift+Enter: Windows関連付け)";
+            string keys = KeyBindingDisplay.KeysFor(_settings.KeyBindings, AppCommand.ExtExecWindows);
+            StatusMessage = $"未登録の拡張子です: {extensionLabel}" + (keys.Length > 0 ? $" ({keys}: Windows関連付け)" : "");
             return;
         }
 

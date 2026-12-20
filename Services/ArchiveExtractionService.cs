@@ -1,18 +1,6 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using Hst.Compression.Lha;
 using MirrorFlux.Models;
-using SharpCompress.Archives;
-using SharpCompress.Common;
-using SharpCompress.Readers;
-using SharpCompress.Writers.SevenZip;
-using SharpCompress.Writers.Tar;
 
 using static MirrorFlux.Services.ArchiveService;
 
@@ -49,7 +37,7 @@ internal static class ArchiveExtractionService
         // 形式ごとに違うのは開き方と項目の読み方だけ。展開の手順は ExtractSourcesAsync で共通にする。
         if (ArchiveService.IsLhaExtension(Path.GetExtension(archiveFilePath)))
         {
-            using var fs = File.OpenRead(archiveFilePath);
+            using var fs = LhaInputStream.Open(archiveFilePath);
             using var archive = new LhaArchive(fs, new LhaOptions { Encoding = GetLhaEncoding() });
             var sources = GetLhaHeadersSync(archive).Select(header => new ExtractSource(
                 ArchiveService.WindowsArchiveKey(header.Name), ArchiveService.IsLhaDirectory(header), header.OriginalSize,
@@ -59,6 +47,13 @@ internal static class ArchiveExtractionService
                     archive.Extract(header, output);
                     return Task.CompletedTask;
                 })).ToList();
+            return await ExtractSourcesAsync(sources, entries, destinationDir, conflictResolver, logAction, cancellationToken);
+        }
+        else if (DiskImageReader.IsDiskImageExtension(Path.GetExtension(archiveFilePath)))
+        {
+            var sources = DiskImageReader.Read(archiveFilePath).Select(item => new ExtractSource(
+                item.Key, item.IsDirectory, item.Size, item.Time,
+                async (output, token) => await output.WriteAsync(item.Read(), token))).ToList();
             return await ExtractSourcesAsync(sources, entries, destinationDir, conflictResolver, logAction, cancellationToken);
         }
         else
@@ -223,16 +218,14 @@ internal static class ArchiveExtractionService
         Action<string, string> logAction,
         CancellationToken cancellationToken)
     {
-        var job = FileOperationJob.Current;
-        job?.BeginFile(virtualSourcePath, sourceSize);
-        try
+        // 書いた量も進み具合に足す。
+        return await FileOperationJob.TrackFileAsync(virtualSourcePath, Math.Max(0, sourceSize), job =>
         {
             Func<Stream, CancellationToken, Task> write = job == null ? writeContent
                 : (output, token) => writeContent(new ProgressWriteStream(output, job), token);
-            return await ExtractFileCoreAsync(targetFilePath, virtualSourcePath, sourceSize, fileTime, write,
+            return ExtractFileCoreAsync(targetFilePath, virtualSourcePath, sourceSize, fileTime, write,
                 conflictResolver, context, logAction, cancellationToken);
-        }
-        finally { job?.EndFile(); }
+        });
     }
 
     /// <summary>

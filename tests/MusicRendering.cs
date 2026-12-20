@@ -16,12 +16,13 @@ internal static class MusicRendering
         {
             try
             {
-                var viewer = new MusicPlayerControl();
+                var viewer = new MusicPlayerControl(MirrorFlux.Services.Music.MusicPlaybackService.Instance, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
                 viewer.Resources["PrimaryText"] = Brushes.LightGray;
                 viewer.Resources["MutedText"] = new SolidColorBrush(Color.FromRgb(0x60, 0x58, 0x98));
                 viewer.Resources["AccentText"] = new SolidColorBrush(Color.FromRgb(0x84, 0x94, 0xFC));
                 var frame = new MusicPlaybackSnapshot
                 {
+                    IsPlaying = true,
                     Channels = Enumerable.Range(0, 12).Select(i => new MusicChannelSnapshot
                     {
                         ChipName = "YM2151", IsKeyOn = true, IsInUse = i < 8, NoteNumber = 48 + i,
@@ -311,7 +312,7 @@ internal static class MusicRendering
                 }
                 if (mini.FindName("KeyboardLabel") is not null || mini.FindName("MetersLabel") is not null)
                     throw new Exception("Obsolete mini player captions are still present");
-                if (((FrameworkElement)mini.FindName("SubsongPanel")).Visibility != Visibility.Collapsed)
+                if (((FrameworkElement)mini.FindName("SubsongText")).Visibility != Visibility.Collapsed)
                     throw new Exception("Subsong controls are visible for a non-NSF/HES track");
                 var trackPlayer = new RecordingMusicPlayer
                 {
@@ -319,7 +320,7 @@ internal static class MusicRendering
                 };
                 var trackMini = new MiniPlayerControl(trackPlayer);
                 trackMini.RenderSnapshot(trackPlayer.GetSnapshot());
-                var subsongPanel = (FrameworkElement)trackMini.FindName("SubsongPanel");
+                var subsongPanel = (FrameworkElement)trackMini.FindName("SubsongText");
                 var subsongText = (MusicSevenSegmentDisplay)trackMini.FindName("SubsongText");
                 var nextTrack = (Button)trackMini.FindName("NextTrackButton");
                 var previousTrack = (Button)trackMini.FindName("PreviousTrackButton");
@@ -513,12 +514,79 @@ internal static class MusicRendering
                 bool[] timed = [true];
                 holdMeter.SetLevels([0.0], [], false, timed);
                 holdMeter.SetLevels([1.0], [], false, timed);
-                for (int frameIndex = 0; frameIndex < MusicMeterDisplay.PeakHoldFrames; frameIndex++) holdMeter.SetLevels([0.0], [], false, timed);
-                if (MusicMeterDisplay.PeakHoldFrames != 16 || holdMeter.GetPeak(0) < 1)
+                for (int frameIndex = 0; frameIndex < holdMeter.PeakHoldFrames; frameIndex++) holdMeter.SetLevels([0.0], [], false, timed);
+                if (holdMeter.PeakHoldFrames != 16 || holdMeter.GetPeak(0) < 1)
                     throw new Exception("Meter peak is not held for 16 frames");
                 holdMeter.SetLevels([0.0], [], false, timed);
                 if (Math.Abs(holdMeter.GetPeak(0) - .975) > .001)
                     throw new Exception("Meter peak does not start falling after the hold");
+                // サウンドビューアのメーターは長く保持し（48フレーム、約0.8秒）、ゆっくり落とす（1フレーム0.01、最大から約1.7秒）。
+                var viewerPeaks = new MusicPlayerControl(MirrorFlux.Services.Music.MusicPlaybackService.Instance, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
+                foreach (string name in new[] { "ViewerLevelDisplay", "SpectrumDisplay" })
+                {
+                    var viewerMeter = (MusicMeterDisplay)viewerPeaks.FindName(name);
+                    viewerMeter.SetLevels([0.0], [], false, timed);
+                    viewerMeter.SetLevels([1.0], [], false, timed);
+                    for (int frameIndex = 0; frameIndex < 48; frameIndex++) viewerMeter.SetLevels([0.0], [], false, timed);
+                    double held = viewerMeter.GetPeak(0);
+                    viewerMeter.SetLevels([0.0], [], false, timed);
+                    if (viewerMeter.PeakHoldFrames != 48 || held < 1 || Math.Abs(viewerMeter.GetPeak(0) - .99) > .001)
+                        throw new Exception($"Sound viewer {name} peak hold/fall differs: held={held}, after={viewerMeter.GetPeak(0)}");
+                }
+                if (((MusicMeterDisplay)new MiniPlayerControl().FindName("MeterDisplay")).PeakHoldFrames != 16)
+                    throw new Exception("Sound bar meter peak hold changed");
+                // 曲が終わって止まったら、最後の値のまま残らず0まで下がる。一時停止中は止めたまま。
+                var stopViewer = new MusicPlayerControl(MirrorFlux.Services.Music.MusicPlaybackService.Instance, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
+                var playing = new MusicPlaybackSnapshot
+                {
+                    IsPlaying = true,
+                    Channels = [new MusicChannelSnapshot { Id = "0", ChipName = "YM2151", Level = 1, IsKeyOn = true, IsInUse = true, UsesEnvelopeTiming = true }],
+                    SpectrumLevels = Enumerable.Repeat(1f, AudioSpectrumAnalyzer.BandCount).ToArray()
+                };
+                var stopLevels = (MusicMeterDisplay)stopViewer.FindName("ViewerLevelDisplay");
+                var stopSpectrum = (MusicMeterDisplay)stopViewer.FindName("SpectrumDisplay");
+                // 停止後の下げ方は経過時間で決まる。テストでは1回の描画ごとに1/60秒進む時計を使う。
+                long fakeLevelClock = 1, fakeSpectrumClock = 1;
+                stopLevels.ReleaseClock = () => fakeLevelClock += System.Diagnostics.Stopwatch.Frequency / 60;
+                stopSpectrum.ReleaseClock = () => fakeSpectrumClock += System.Diagnostics.Stopwatch.Frequency / 60;
+                stopViewer.RenderSnapshot(playing);
+                stopViewer.RenderSnapshot(playing with { IsPlaying = true, IsPaused = true });
+                for (int frameIndex = 0; frameIndex < 120; frameIndex++) stopViewer.RenderSnapshot(playing with { IsPaused = true });
+                if (stopLevels.GetDisplayedLevel(0) < .99 || stopSpectrum.GetDisplayedLevel(0) < .99)
+                    throw new Exception("Paused meters should keep their values");
+                var ended = playing with { IsPlaying = false, IsPaused = false };
+                stopViewer.RenderSnapshot(ended);
+                if (stopLevels.GetDisplayedLevel(0) >= 1 || stopSpectrum.GetDisplayedLevel(0) >= 1)
+                    throw new Exception("Meters do not start falling when the track ends");
+                // 停止後は一定の速さで下げる。バーは約0.3秒（18フレーム）、ピークは保持せず約0.55秒（36フレーム）で0。
+                for (int frameIndex = 0; frameIndex < 17; frameIndex++) stopViewer.RenderSnapshot(ended);
+                if (stopLevels.GetDisplayedLevel(0) != 0 || stopSpectrum.GetDisplayedLevel(0) != 0 || stopLevels.GetPeak(0) <= 0 || stopLevels.GetPeak(0) >= 1)
+                    throw new Exception($"Stopped bars should reach zero in about 0.3 s while peaks fall without holding: level={stopLevels.GetDisplayedLevel(0)}, peak={stopLevels.GetPeak(0)}");
+                for (int frameIndex = 0; frameIndex < 18; frameIndex++) stopViewer.RenderSnapshot(ended);
+                if (stopLevels.GetPeak(0) != 0 || stopSpectrum.GetPeak(0) != 0)
+                    throw new Exception($"Stopped peaks should reach zero in about 0.6 s: level peak={stopLevels.GetPeak(0)}, spectrum peak={stopSpectrum.GetPeak(0)}");
+                if (!stopLevels.IsAtRest || !stopSpectrum.IsAtRest)
+                    throw new Exception("Released meters should report that they are at rest");
+                // 呼ぶ間隔がばらついても速さは同じ。1/30秒ずつ9回（0.3秒）でバーは0、詰まった直後でも1回に0.05秒分しか進めない。
+                var unevenMeter = new MusicMeterDisplay();
+                long unevenClock = 1;
+                unevenMeter.SetLevels([1.0], []);
+                unevenMeter.ReleaseClock = () => unevenClock;
+                unevenMeter.Release();
+                unevenClock += System.Diagnostics.Stopwatch.Frequency;
+                unevenMeter.Release();
+                if (Math.Abs(unevenMeter.GetDisplayedLevel(0) - (1 - 3.6 / 60 - 3.6 * .05)) > .001)
+                    throw new Exception($"A stall should advance the release by at most 0.05 s: {unevenMeter.GetDisplayedLevel(0)}");
+                unevenMeter.SetLevels([1.0], []);
+                unevenClock = 1;
+                unevenMeter.Release();
+                for (int step = 0; step < 8; step++) { unevenClock += System.Diagnostics.Stopwatch.Frequency / 30; unevenMeter.Release(); }
+                if (unevenMeter.GetDisplayedLevel(0) != 0)
+                    throw new Exception($"Release speed depends on the call interval: {unevenMeter.GetDisplayedLevel(0)}");
+                var freshViewer = new MusicPlayerControl(MirrorFlux.Services.Music.MusicPlaybackService.Instance, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
+                freshViewer.RenderSnapshot(new MusicPlaybackSnapshot());
+                if (((MusicMeterDisplay)freshViewer.FindName("ViewerLevelDisplay")).ChannelCount != 16)
+                    throw new Exception("A viewer opened while stopped should still show 16 empty meter bars");
 
                 var highDpiMeter = new MusicMeterDisplay { ShowPeakDockSegment = true, HiddenTopSegments = 2 };
                 VisualTreeHelper.SetRootDpi(highDpiMeter, new DpiScale(1.5, 1.5));
@@ -567,7 +635,7 @@ internal static class MusicRendering
 
                 foreach (double scale in new[] { 1.0, 1.25 }) VerifyMaskColors(scale);
                 var keyPlayer = new RecordingMusicPlayer();
-                var closeViewer = new MusicPlayerControl(keyPlayer);
+                var closeViewer = new MusicPlayerControl(keyPlayer, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
                 int closeRequests = 0;
                 closeViewer.CloseRequested += (_, _) => closeRequests++;
                 if (!closeViewer.HandleKey(Key.Return, ModifierKeys.None) || closeRequests != 0 || keyPlayer.PlayCalls != 0)
@@ -733,9 +801,10 @@ internal static class MusicRendering
                 var clockDisplay = (FrameworkElement)viewer.FindName("CurrentClockSevenSegment");
                 if (clockDisplay != null)
                 {
-                    double clockRight = clockDisplay.TranslatePoint(new Point(clockDisplay.ActualWidth, 0), viewer).X;
-                    if (Math.Abs(soundSourceRowRight - clockRight) > 1.0)
-                        throw new Exception($"Gd3SoundSourceRow right edge ({soundSourceRowRight}) should align with 7-segment right edge ({clockRight})");
+                    // 音源の行は右のEXT DEVICE欄（7セグメント表示と同じ幅）の手前、20の間隔で止まる。
+                    double expected = clockDisplay.TranslatePoint(new Point(0, 0), viewer).X - 20;
+                    if (Math.Abs(soundSourceRowRight - expected) > 1.0)
+                        throw new Exception($"Gd3SoundSourceRow right edge ({soundSourceRowRight}) should stop 20 left of EXT DEVICE ({expected})");
                 }
 
                 // Verify ControllerGraphicsText ("CONTROLLER") above TransportDisplay, aligned with SPECTRUM ANALYZER
@@ -803,9 +872,9 @@ internal static class MusicRendering
 
     private static void VerifyMaskColors(double scale)
     {
-        var viewer = new MusicPlayerControl(new RecordingMusicPlayer());
+        var viewer = new MusicPlayerControl(new RecordingMusicPlayer(), bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
         VisualTreeHelper.SetRootDpi(viewer, new DpiScale(scale, scale));
-        viewer.RenderSnapshot(new() { Channels = Enumerable.Range(0, 32).Select(i => new MusicChannelSnapshot {
+        viewer.RenderSnapshot(new() { IsPlaying = true, Channels = Enumerable.Range(0, 32).Select(i => new MusicChannelSnapshot {
             Id = $"ch{i}", IsInUse = true, IsKeyOn = true, NoteNumber = 12, KeyboardNotes = [12, 13], Level = 1, Pan = 3
         }).ToArray() });
         viewer.Measure(new Size(1340, 900));
@@ -851,6 +920,7 @@ internal static class MusicRendering
 
     private sealed class RecordingMusicPlayer : IMusicPlaybackService
     {
+        public int VolumePercent { get; set; } = 50;
         public List<(string, bool)> Masks { get; } = [];
         public bool SetChannelMuted(MusicChannelSnapshot channel, bool muted) { Masks.Add((channel.Id, muted)); return true; }
         public int PlayCalls { get; private set; }

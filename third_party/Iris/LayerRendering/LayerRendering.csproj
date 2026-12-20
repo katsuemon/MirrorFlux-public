@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="BlendTables/*.bin" />
+    <EmbeddedResource Include="GrazySAI-LICENSE.txt" />
+    <EmbeddedResource Include="clipfile-rs-LICENSE.txt" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+  </ItemGroup>
+</Project>

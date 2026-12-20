@@ -12,6 +12,7 @@ public static class NdsifRegression
 {
     public static void Run(Action<bool, string> check)
     {
+        NdsifStartupRegression.Run(check);
         // 1. CRC-16/CCITT-FALSE verification ("123456789" -> 0x29B1)
         byte[] testAscii = Encoding.ASCII.GetBytes("123456789");
         ushort crc = NdsifService.ComputeCrc16(testAscii);
@@ -253,8 +254,7 @@ public static class NdsifRegression
         ValidateNd6DacStreamInvariants(timedMsgs, check, "Synthetic Timed DAC");
 
         // 12. Alien Soldier (03 - Flashback.vgz) Timed DAC Stream invariant & throughput test
-        // Optional local sample: set MIRRORFLUX_ALIEN_SOLDIER_ZIP to the VGMRips "Alien Soldier" zip to run this check.
-        string alienZip = Environment.GetEnvironmentVariable("MIRRORFLUX_ALIEN_SOLDIER_ZIP") ?? "";
+        string alienZip = @"D:\Musics\Emulator\_vgm\Sega Mega Drive\Alien Soldier (Mega Drive, Genesis).zip";
         if (File.Exists(alienZip))
         {
             using var archive = System.IO.Compression.ZipFile.OpenRead(alienZip);

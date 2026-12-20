@@ -31,6 +31,7 @@ internal static class MdxRegression
         check(core.FmChannels[0].CurrentNote.HasValue, "MxdrvCore tracked note pitch for player telemetry");
         VerifyCommands(check);
         VerifyLfo(check);
+        VerifyMxdrvParity(check);
         string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".mdx");
         string zipPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".zip");
         try
@@ -126,6 +127,86 @@ internal static class MdxRegression
             for (int i = 0; i < 5; i++) { step.Invoke(core, [ch]); values[i] = ch.PitchLfoOffset; }
             check(values.SequenceEqual(expected[mode]), $"MXDRV MP{mode} accumulator matches original waveform and first half-period");
         }
+    }
+
+    // MXDRVg 2.06+17（portable_mdx の mxdrv.cpp）の L0014fc・L001590・L0015fe・L000c66・L0011dc に合わせた動き。
+    private static void VerifyMxdrvParity(Action<bool, string> check)
+    {
+        static (MxdrvCore Core, List<(int Tick, int Reg, byte Val)> Writes) Run(byte[] commands, int ticks = 40)
+        {
+            var core = new MxdrvCore(CreateScore([0xfd, 0, .. commands]), null);
+            var writes = new List<(int, int, byte)>();
+            int tick = 0;
+            core.WriteOpmCallback = (reg, value) => writes.Add((tick, reg, value));
+            for (; tick < ticks; tick++) core.Tick();
+            return (core, writes);
+        }
+        static int KeyOns(List<(int Tick, int Reg, byte Val)> writes) => writes.Count(w => w.Reg == 8 && (w.Val & 0x78) != 0);
+
+        // MP/MA はビット7が立った値をすべて停止（ビット0=0）・再開（ビット0=1）として扱い、後ろの4バイトを読まない。
+        foreach (byte off in new byte[] { 0x80, 0x82, 0xfe })
+        {
+            var mp = Run([0xec, 0, 0, 4, 0, 1, 0xec, off, 0xa4, 3, 0xf1, 0]);
+            check((mp.Core.FmChannels[0].Flags16 & 0x20) == 0 && KeyOns(mp.Writes) == 1 && mp.Core.Ended,
+                $"MXDRV MP ${off:X2} stops the pitch LFO without consuming the following note");
+            var ma = Run([0xeb, 0, 0, 4, 0, 1, 0xeb, off, 0xa4, 3, 0xf1, 0]);
+            check((ma.Core.FmChannels[0].Flags16 & 0x40) == 0 && KeyOns(ma.Writes) == 1 && ma.Core.Ended,
+                $"MXDRV MA ${off:X2} stops the volume LFO without consuming the following note");
+        }
+        var mpOn = Run([0xec, 0, 0, 4, 0, 1, 0xec, 0x80, 0xec, 0x83, 0xa4, 3, 0xf1, 0]);
+        check((mpOn.Core.FmChannels[0].Flags16 & 0x20) != 0 && KeyOns(mpOn.Writes) == 1, "MXDRV MP $83 restarts the pitch LFO like $81");
+
+        // MH の負の値: ビット0=1 は控えた PMS/AMS を戻し、0（MHOF）は PMS/AMS を0にしてハード LFO を切る。
+        var mhOff = Run([0xea, 0x00, 0xc0, 0xff, 0x7f, 0x73, 0xea, 0x80, 0xea, 0x81, 0xea, 0x80, 0xa4, 3, 0xf1, 0]);
+        byte[] pmsAms = mhOff.Writes.Where(w => w.Reg == 0x38).Select(w => w.Val).ToArray();
+        check(pmsAms.SequenceEqual(new byte[] { 0x73, 0x00, 0x73, 0x00 }), "MXDRV MHOF clears PMS/AMS and MHON restores the saved value");
+
+        // k（キーオンの遅延）の間も新しい音符の音程を書き、遅延が明けてからキーオンする。
+        var delayed = Run([0xf0, 2, 0xa4, 10, 0xf1, 0]);
+        int pitchTick = delayed.Writes.First(w => w.Reg == 0x28).Tick;
+        int keyTick = delayed.Writes.First(w => w.Reg == 8 && (w.Val & 0x78) != 0).Tick;
+        check(keyTick - pitchTick == 2, "MXDRV key-on delay writes the new pitch while counting and keys on two ticks later");
+
+        // q は音長で頭打ちにしない。q16 ではゲートが音長より長く、次の音へキーオフなしでつながる。
+        var q8 = Run([0xf8, 8, 0xa4, 3, 0xa6, 3, 0xf1, 0]);
+        var q16 = Run([0xf8, 16, 0xa4, 3, 0xa6, 3, 0xf1, 0]);
+        check(KeyOns(q8.Writes) == 2 && KeyOns(q16.Writes) == 1, "MXDRV gate above q8 is not clamped and slurs into the next note");
+
+        // MD のある音はキーオンで LFO を0から数え直し、遅延の間は LFO を進めない。
+        byte[] mdScore = [0xe9, 3, 0xec, 0, 0, 4, 0, 1, 0xa4, 20, 0xf1, 0];
+        var mdHeld = Run(mdScore, 3);
+        var mdRun = Run(mdScore, 4);
+        check(mdHeld.Core.FmChannels[0].PitchLfoOffset == 0 && mdHeld.Core.FmChannels[0].LfoDelayCounter == 0 &&
+              mdRun.Core.FmChannels[0].PitchLfoOffset == 256,
+            "MXDRV MD holds the pitch LFO at zero until the delay elapses, then starts it");
+
+        VerifyLfoResetHold(check);
+    }
+
+    // MH のキーオン同期（レジスタ 0x01 のビット1を立てて下ろす）が ymfm の LFO を実際に0へ戻す。
+    private static void VerifyLfoResetHold(Action<bool, string> check)
+    {
+        static uint[] Render(bool reset)
+        {
+            IntPtr chip = YmfmNative.Create(4_000_000, 44_100);
+            try
+            {
+                void W(byte r, byte v) => YmfmNative.Write(chip, r, v);
+                W(0x18, 0xc0); W(0x1b, 0x00); W(0x19, 0xff); W(0x20, 0xc7); W(0x38, 0x70); W(0x28, 0x4a);
+                for (int op = 0; op < 4; op++) { W((byte)(0x60 + op * 8), 0); W((byte)(0x80 + op * 8), 31); W((byte)(0xe0 + op * 8), 0x0f); }
+                W(0x08, 0x78);
+                int[] buffer = new int[2 * 4096];
+                YmfmNative.Render(chip, buffer, 3000);
+                if (reset) { W(0x01, 0x02); W(0x01, 0x00); }
+                YmfmNative.Render(chip, buffer, 8);
+                uint[] steps = new uint[8];
+                YmfmNative.PhaseSteps(chip, steps);
+                return steps;
+            }
+            finally { YmfmNative.Close(chip); }
+        }
+        uint free = Render(false)[0], reset = Render(true)[0], again = Render(true)[0];
+        check(free != reset && reset == again, "ymfm holds an immediate LFO-reset set/clear pair for one sample so the LFO restarts");
     }
 
     private static void VerifyCommands(Action<bool, string> check)

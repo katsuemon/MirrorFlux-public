@@ -1,27 +1,36 @@
+using MirrorFlux.Input;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MirrorFlux.Services;
 
 namespace MirrorFlux.Controls;
 
 /// <summary>画像を表示するグラフィックビューア。同じフォルダーやアーカイブ内の画像の前後移動、AIのアートボード切替、ズーム・回転・反転・背景切替を持つ。</summary>
-public partial class GraphicViewerControl : UserControl, IViewerControl
+public partial class GraphicViewerControl : UserControl, IViewerControl, IImageViewerActions
 {
     /// <summary>表示できる画像の拡張子。</summary>
     private static readonly HashSet<string> SupportedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".ai",
-        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico", ".tif", ".tiff", ".wdp", ".jxr",
-        ".webp", ".heic", ".heif", ".avif", ".psd", ".dds", ".exr"
+        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico", ".tif", ".tiff", ".wdp", ".jxr", ".jng",
+        ".webp", ".heic", ".heif", ".avif", ".psd", ".psb", ".clip", ".sai", ".sai2", ".dds", ".exr",
+        ".mag", ".mki", ".pi", ".pic", ".p2", ".q4", ".tim", ".tm2", ".tim2"
     };
 
     /// <summary>グラフィックビューアで開ける拡張子かを返す。</summary>
     public static bool IsSupportedExtension(string extension) =>
-        SupportedImageExtensions.Contains(extension);
+        IsStandaloneImage(extension) || extension.ToLowerInvariant() is ".epub" or ".cbz" or ".cbr" or ".cb7";
+
+    internal static bool IsStandaloneImage(string extension) => SupportedImageExtensions.Contains(extension);
+
+    internal static bool IsRasterExtension(string extension) =>
+        IsStandaloneImage(extension) && !extension.Equals(".ai", StringComparison.OrdinalIgnoreCase);
+
+    private ImageBook? _book;
+    private int _page;
 
     private string _currentFilePath = string.Empty;
     private long _fileSize = 0;
@@ -56,9 +65,13 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     public event EventHandler? CloseRequested;
 
     /// <summary>サイズ変更時の再フィットとマウス操作を設定する。</summary>
-    public GraphicViewerControl()
+    private readonly ImageViewerCommands _commands;
+    private readonly string _imageEditorPath;
+    public GraphicViewerControl(IEnumerable<ViewerFunctionBinding>? bindings = null, string imageEditorPath = "")
     {
         InitializeComponent();
+        _commands = new ImageViewerCommands(bindings, ExecuteImageCommand);
+        _imageEditorPath = imageEditorPath;
         // ウィンドウに合わせて表示しているときは、サイズ変更で合わせ直す。
         SizeChanged += (_, _) =>
         {
@@ -66,6 +79,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
             {
                 FitToWindow();
             }
+            else if (_viewport.FitMode == ViewerFitMode.Width) FitToWidth();
             else
             {
                 UpdateTransform();
@@ -73,11 +87,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
         };
         Loaded += (_, _) => Focus();
         // ドラッグで移動し、ダブルクリックでウィンドウに合わせる表示と等倍を切り替える。
-        _viewport.AttachMouse(RootGrid, this, UpdateTransform, () =>
-        {
-            if (_viewport.FitMode == ViewerFitMode.Window) SetZoom100();
-            else FitToWindow();
-        });
+        _viewport.AttachMouse(RootGrid, this, UpdateTransform, () => _commands.Execute("fit"));
     }
 
     /// <summary>画像を開き、前後移動用に同じフォルダーの画像一覧を作る。</summary>
@@ -101,6 +111,14 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
 
         // フォルダーが変わったときだけ画像一覧を作り直し、一覧上の位置を求める。
         _currentFilePath = Path.GetFullPath(filePath);
+        _book = null;
+        if (ImageBook.Supports(Path.GetExtension(filePath)))
+        {
+            _currentFolder = null;
+            _folderImages.Clear();
+            _currentIndex = -1;
+            return LoadInternal(_currentFilePath);
+        }
         var dir = Path.GetDirectoryName(_currentFilePath);
         if (!string.Equals(dir, _currentFolder, StringComparison.OrdinalIgnoreCase) || _folderImages.Count <= 1)
         {
@@ -139,7 +157,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
         try
         {
             var files = Directory.GetFiles(folder)
-                .Where(f => IsSupportedExtension(Path.GetExtension(f)))
+                .Where(f => IsStandaloneImage(Path.GetExtension(f)))
                 .OrderBy(f => f, NaturalStringComparer.Instance)
                 .ToList();
             _folderImages = files;
@@ -158,6 +176,12 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
         PendingLoad = Task.CompletedTask;
         _artboardIndex = artboardIndex;
         if (!sameDocument) _artboardCount = 0;
+        if (ImageBook.Supports(Path.GetExtension(filePath)))
+        {
+            LoadPage(0, reload: true);
+            return true;
+        }
+        _book = null;
         try
         {
             // アーカイブ内の画像なら、ファイルがなければ展開する。
@@ -200,7 +224,46 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
         catch (Exception ex)
         {
             ShowImageError(ex.Message);
-            return false;
+            return ex is NotSupportedException && (ex.Message == ImageFileDecoder.WindowsCodecMessage ||
+                ex.Message == ImageFileDecoder.AvifCodecMessage);
+        }
+    }
+
+    private void LoadPage(int index, bool reload = false)
+    {
+        CancelPendingLoad();
+        if (reload) _book = null;
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+        _page = index;
+        _originalBitmap = null;
+        MainImage.Source = null;
+        OverlayMessageText.Text = "ページを読み込み中...";
+        OverlayMessageText.Visibility = Visibility.Visible;
+        PendingLoad = LoadPageAsync(_currentFilePath, index, _book, cts);
+    }
+
+    private async Task LoadPageAsync(string path, int index, ImageBook? book, CancellationTokenSource cts)
+    {
+        try
+        {
+            _fileSize = new FileInfo(path).Length;
+            _imageFormatName = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+            book ??= await Task.Run(() => ImageBook.Open(path), cts.Token);
+            if (cts.IsCancellationRequested) return;
+            _book = book;
+            _page = index = Math.Clamp(index, 0, book.Count - 1);
+            var bitmap = await Task.Run(() => book.Decode(index, cts.Token), cts.Token);
+            if (!cts.IsCancellationRequested) SetBitmap(bitmap);
+        }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested) ShowImageError(ex.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_loadCts, cts)) _loadCts = null;
+            cts.Dispose();
         }
     }
 
@@ -271,6 +334,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     public void Close()
     {
         CancelPendingLoad();
+        _book = null;
         MainImage.Source = null;
         _originalBitmap = null;
         _folderImages.Clear();
@@ -279,15 +343,21 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     // ここからズーム・パン・フィットの処理。
 
     /// <summary>画像がウィンドウに収まるように合わせる。</summary>
-    private void FitToWindow()
+    public void FitToWindow()
     {
         if (_originalBitmap is null || !_viewport.FitWindow(new Size(ActualWidth, ActualHeight))) return;
         UpdateTransform();
         UpdateStatus();
     }
 
-    /// <summary>等倍表示にする。</summary>
-    private void SetZoom100()
+    /// <summary>画像の幅をウィンドウの幅に合わせる。</summary>
+    public void FitToWidth()
+    {
+        if (_originalBitmap is null || !_viewport.FitWidth(new Size(ActualWidth, ActualHeight), 0)) return;
+        UpdateTransform(); UpdateStatus();
+    }
+
+    public void SetZoom100()
     {
         if (_originalBitmap is null) return;
 
@@ -297,7 +367,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     }
 
     /// <summary>指定点を中心に拡大縮小する。</summary>
-    private void ZoomAt(double factor, Point center)
+    public void ZoomAt(double factor, Point center)
     {
         if (_originalBitmap is null) return;
 
@@ -329,6 +399,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     /// <summary>前後の画像へ移動する。AIに複数のアートボードがあれば、先にアートボードを移動する。</summary>
     private void NavigateRelative(int offset)
     {
+        if (_book != null) { LoadPage((_page + offset + _book.Count) % _book.Count); return; }
         // 複数アートボードのAIでは、範囲内ならアートボードを移動する。フォルダーに画像が1つだけなら先頭と末尾をつなぐ。
         if (_artboardCount > 1)
         {
@@ -358,6 +429,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     /// <summary>一覧の最初の画像へ移動する。</summary>
     private void NavigateFirst()
     {
+        if (_book != null) { LoadPage(0); return; }
         if (_folderImages.Count > 0)
         {
             _currentIndex = 0;
@@ -370,6 +442,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     /// <summary>一覧の最後の画像へ移動する。</summary>
     private void NavigateLast()
     {
+        if (_book != null) { LoadPage(_book.Count - 1); return; }
         if (_folderImages.Count > 0)
         {
             _currentIndex = _folderImages.Count - 1;
@@ -382,16 +455,17 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     // ここから回転・反転・背景の処理。
 
     /// <summary>右へ90度回転し、ウィンドウに合わせて表示しているときは合わせ直す。</summary>
-    private void RotateRight()
+    public void RotateRight()
     {
         _viewport.RotateRight();
         ApplyImageSource();
         if (_viewport.FitMode == ViewerFitMode.Window) FitToWindow();
+        else if (_viewport.FitMode == ViewerFitMode.Width) FitToWidth();
         else UpdateTransform();
     }
 
     /// <summary>左右反転を切り替える。</summary>
-    private void FlipHorizontal()
+    public void FlipHorizontal()
     {
         _isFlippedHorizontally = !_isFlippedHorizontally;
         ApplyImageSource();
@@ -399,7 +473,7 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     }
 
     /// <summary>背景を黒・市松・白の順に切り替える。</summary>
-    private void CycleBackground()
+    public void CycleBackground()
     {
         _backgroundMode = ViewerVisuals.CycleBackground(RootGrid, this, _backgroundMode);
     }
@@ -423,7 +497,9 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
             StatusText += $"  Artboard {_artboardIndex + 1}/{_artboardCount}";
 
         // 位置表示は、一覧上の番号と総数にする。
-        LocationText = _folderImages.Count > 0
+        if (_book != null) StatusText += $"  {_book[_page]}";
+        LocationText = _book != null ? ViewerVisuals.PositionText("Page", _page + 1, _book.Count)
+            : _folderImages.Count > 0
             ? ViewerVisuals.PositionText("Img", _currentIndex >= 0 ? _currentIndex + 1 : 1, _folderImages.Count)
             : ViewerVisuals.PositionText("Img", 1, 1);
 
@@ -434,105 +510,32 @@ public partial class GraphicViewerControl : UserControl, IViewerControl
     // ここからキーボード処理。
 
     /// <summary>ビューアのキー操作を処理する。処理したら true を返す。</summary>
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        // キーを操作に変換し、スクロール操作なら画像を動かす。
-        var action = ViewerInput.Map(ViewerInput.Normalize(e), Keyboard.Modifiers,
-            hasWidthFit: false, hasFlip: true);
-        Point pan = ViewerInput.PanDelta(action);
-        if (pan != new Point(0, 0))
-        {
-            _viewport.Pan(pan.X, pan.Y);
-            UpdateTransform();
-            UpdateStatus();
-            return true;
-        }
+    public bool HandleKeyDown(KeyEventArgs e) => _commands.HandleKey(e.NormalizedKey(), Keyboard.Modifiers);
+    public void ExecuteFunctionKey(int number) => _commands.Execute(number);
 
-        // それ以外の操作を実行する。
-        switch (action)
+    internal void ExecuteImageCommand(string command)
+    {
+        if (_commands.ExecuteCommon(this, command)) return;
+        switch (command)
         {
-            case ViewerKeyAction.Close:
-                CloseRequested?.Invoke(this, EventArgs.Empty);
+            case "previous": NavigateRelative(-1); break;
+            case "next": NavigateRelative(1); break;
+            case "first": NavigateFirst(); break;
+            case "last": NavigateLast(); break;
+            case "reload":
+                if (_book != null) LoadPage(_page, reload: true);
+                else LoadInternal(_currentFilePath);
                 break;
-            case ViewerKeyAction.Previous: NavigateRelative(-1); break;
-            case ViewerKeyAction.Next: NavigateRelative(1); break;
-            case ViewerKeyAction.First: NavigateFirst(); break;
-            case ViewerKeyAction.Last: NavigateLast(); break;
-            case ViewerKeyAction.ZoomIn: ZoomAt(1.25, new Point(ActualWidth / 2, ActualHeight / 2)); break;
-            case ViewerKeyAction.ZoomOut: ZoomAt(0.8, new Point(ActualWidth / 2, ActualHeight / 2)); break;
-            case ViewerKeyAction.FitWindow: FitToWindow(); break;
-            case ViewerKeyAction.ActualSize: SetZoom100(); break;
-            case ViewerKeyAction.FlipHorizontal: FlipHorizontal(); break;
-            case ViewerKeyAction.RotateRight: RotateRight(); break;
-            case ViewerKeyAction.CycleBackground: CycleBackground(); break;
-            default: return false;
+            case "editor":
+                if (!ImageEditorLauncher.TryOpen(_imageEditorPath, _currentFilePath, out string error))
+                    MessageBox.Show(error, "エディタ");
+                break;
         }
-        return true;
     }
-
-    /// <summary>ファンクションキーの操作を実行する。</summary>
-    public void ExecuteFunctionKey(int keyNumber)
+    public bool IsFitToWindow => _viewport.FitMode == ViewerFitMode.Window;
+    public void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);
+    public void PanImage(double x, double y)
     {
-        // 番号ごとに、ヘルプ・フィット切替・前後の画像・Photoshopで開く・左右反転・回転・背景・再読込・外部アプリで開く・閉じるを実行する。
-        switch (keyNumber)
-        {
-            case 1:
-                MessageBox.Show(
-                    "グラフィックビューアー操作一覧:\n\n" +
-                    "  [Enter / Esc / Q / V / F12] 閉じて一覧へ戻る\n" +
-                    "  [← / → / ↑ / ↓ / Space / BackSpace / F3 / F4] 前の画像 / 次の画像\n" +
-                    "  AIはアートボード順に移動し、最後まで進むと次のファイルへ\n" +
-                    "  [Shift + ↑ / ↓ / ← / →] 画像のスクロール移動\n" +
-                    "  [PageUp / PageDn / + / -] 拡大 / 縮小ズーム\n" +
-                    "  [Home / End] 最初の画像 / 最後の画像\n" +
-                    "  [マウスホイール] 拡大・縮小ズーム\n" +
-                    "  [左ドラッグ] 画像のパン移動\n" +
-                    "  [ダブルクリック / 0 / F2] ウィンドウにフィット / 等倍トグル\n" +
-                    "  [F5] Photoshop で開く\n" +
-                    "  [F6 / H] 左右反転\n" +
-                    "  [F7 / R] 90度時計回り回転\n" +
-                    "  [F8 / B] 背景切替 (黒 / 市松 / 白)\n" +
-                    "  [F9] 再読込\n" +
-                    "  [F10] 既定の外部アプリで開く\n",
-                    "グラフィックビューアー ヘルプ",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-                break;
-            case 2:
-                if (_viewport.FitMode == ViewerFitMode.Window) SetZoom100();
-                else FitToWindow();
-                break;
-            case 3:
-                NavigateRelative(-1);
-                break;
-            case 4:
-                NavigateRelative(1);
-                break;
-            case 5:
-                if (!PhotoshopLauncher.Send(_currentFilePath))
-                {
-                    MessageBox.Show("Photoshop が見つかりませんでした。", "Photoshop 連携", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-                break;
-            case 6:
-                FlipHorizontal();
-                break;
-            case 7:
-                RotateRight();
-                break;
-            case 8:
-                CycleBackground();
-                break;
-            case 9:
-                LoadInternal(_currentFilePath);
-                break;
-            case 10:
-                ViewerVisuals.OpenWithDefaultApp(_currentFilePath);
-                break;
-
-            case 12:
-                CloseRequested?.Invoke(this, EventArgs.Empty);
-                break;
-        }
+        _viewport.Pan(x, y); UpdateTransform(); UpdateStatus();
     }
 }

@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -141,6 +140,28 @@ public static class MarkdownFlowDocumentBuilder
     /// <summary>
     /// Markdown の1ブロックを WPF のブロックに変換する。対応しない種類は null を返す。
     /// </summary>
+    /// <summary>コードの段落を等幅フォントの枠付きで作る。info（言語名）があれば先頭に強調色で出す。</summary>
+    private static Paragraph CodeParagraph(LeafBlock code, string? info, MarkdownThemePalette palette, double baseFontSize)
+    {
+        var lines = new string[code.Lines.Count];
+        for (int i = 0; i < lines.Length; i++) lines[i] = code.Lines.Lines[i].ToString();
+        var p = new Paragraph
+        {
+            Margin = new Thickness(0, 8, 0, 8),
+            Padding = new Thickness(12, 8, 12, 8),
+            Background = palette.DarkPurple,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            FontFamily = palette.MonoFont,
+            FontSize = Math.Max(11, baseFontSize - 1),
+            LineHeight = baseFontSize * 1.3
+        };
+        if (!string.IsNullOrEmpty(info))
+            p.Inlines.Add(new Run($"[{info}]\n") { Foreground = palette.Highlight, FontWeight = FontWeights.Bold });
+        p.Inlines.Add(new Run(string.Join(Environment.NewLine, lines).TrimEnd('\r', '\n')) { Foreground = palette.PaneText });
+        return p;
+    }
+
     private static Block? RenderBlock(Markdig.Syntax.Block block, double baseFontSize, MarkdownThemePalette palette)
     {
         switch (block)
@@ -255,77 +276,12 @@ public static class MarkdownFlowDocumentBuilder
                 return section;
             }
 
+            // 囲みのコードは言語名があれば先頭に出す。字下げのコードは本文だけ。
             case FencedCodeBlock code:
-            {
-                // 囲みのコードは等幅フォントの枠付き段落にし、言語名があれば先頭に出す。
-                var codeText = string.Empty;
-                using (var sw = new StringWriter())
-                {
-                    for (int i = 0; i < code.Lines.Count; i++)
-                    {
-                        sw.WriteLine(code.Lines.Lines[i].ToString());
-                    }
-                    codeText = sw.ToString().TrimEnd('\r', '\n');
-                }
-
-                var p = new Paragraph
-                {
-                    Margin = new Thickness(0, 8, 0, 8),
-                    Padding = new Thickness(12, 8, 12, 8),
-                    Background = palette.DarkPurple,
-                    BorderBrush = palette.Border,
-                    BorderThickness = new Thickness(1),
-                    FontFamily = palette.MonoFont,
-                    FontSize = Math.Max(11, baseFontSize - 1),
-                    LineHeight = baseFontSize * 1.3
-                };
-
-                if (!string.IsNullOrEmpty(code.Info))
-                {
-                    var headerRun = new Run($"[{code.Info}]\n")
-                    {
-                        Foreground = palette.Highlight,
-                        FontWeight = FontWeights.Bold
-                    };
-                    p.Inlines.Add(headerRun);
-                }
-
-                var codeRun = new Run(codeText)
-                {
-                    Foreground = palette.PaneText
-                };
-                p.Inlines.Add(codeRun);
-
-                return p;
-            }
+                return CodeParagraph(code, code.Info, palette, baseFontSize);
 
             case CodeBlock code:
-            {
-                // 字下げのコードも等幅フォントの枠付き段落にする。
-                var codeText = string.Empty;
-                using (var sw = new StringWriter())
-                {
-                    for (int i = 0; i < code.Lines.Count; i++)
-                    {
-                        sw.WriteLine(code.Lines.Lines[i].ToString());
-                    }
-                    codeText = sw.ToString().TrimEnd('\r', '\n');
-                }
-
-                var p = new Paragraph
-                {
-                    Margin = new Thickness(0, 8, 0, 8),
-                    Padding = new Thickness(12, 8, 12, 8),
-                    Background = palette.DarkPurple,
-                    BorderBrush = palette.Border,
-                    BorderThickness = new Thickness(1),
-                    FontFamily = palette.MonoFont,
-                    FontSize = Math.Max(11, baseFontSize - 1),
-                    LineHeight = baseFontSize * 1.3
-                };
-                p.Inlines.Add(new Run(codeText) { Foreground = palette.PaneText });
-                return p;
-            }
+                return CodeParagraph(code, null, palette, baseFontSize);
 
             case ThematicBreakBlock:
             {

@@ -264,6 +264,7 @@ public sealed class GmeWaveProvider : IPlaybackWaveProvider
                 "SAP" => "Atari POKEY",
                 _ => FormatName
             },
+            SoundCoreName = "gme",
             CurrentTime = TimeSpan.FromSeconds(_frames / (double)Rate), Channels = _keyboardActivity.Apply(_channels),
             SpectrumLevels = _spectrum.Capture(), SpectrumKind = "AUDIO FFT / ESTIMATED NOTES", TrackIndex = TrackIndex, TrackCount = TrackCount };
     }

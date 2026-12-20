@@ -67,7 +67,12 @@ internal static class MusicFileListRendering
             string source = Path.Combine(archivePath, "a", "same.vgm");
             string temp = (await ArchiveService.ExtractEntryToTempFileAsync(source))!;
             var player = new Player();
-            var viewer = new MusicPlayerControl(player);
+            if (S98Decoder.ReadTitle(new MemoryStream(CreateS98("日本語S98曲"))) != "日本語S98曲" ||
+                S98Decoder.ReadTitle(new MemoryStream(CreateS98("旧形式の曲", 1, false))) != "旧形式の曲" ||
+                S98Decoder.ReadTitle(new MemoryStream(CreateS98(null))) != "" ||
+                S98Decoder.ReadTitle(new MemoryStream(new byte[4])) != "")
+                throw new Exception("S98 title reader must support UTF-8/SJIS and absent/truncated tags");
+            var viewer = new MusicPlayerControl(player, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             viewer.Resources["PrimaryText"] = Brushes.LightGray;
             viewer.Resources["MutedText"] = Brushes.SlateGray;
             viewer.Resources["AccentText"] = Brushes.LightBlue;
@@ -86,20 +91,20 @@ internal static class MusicFileListRendering
             if (File.ReadAllText(player.CurrentFilePath!) != "b/same.vgm" || viewer.FilePath != Path.Combine(archivePath, "b", "same.vgm"))
                 throw new Exception("Selected archive entry was not extracted and played");
             int playsBeforeReopen = player.PlayCalls;
-            var reopened = new MusicPlayerControl(player);
+            var reopened = new MusicPlayerControl(player, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             if (!reopened.Load(player.CurrentFilePath!) || ((ListBox)reopened.FindName("TrackListBox")).Items.Count != 2)
                 throw new Exception("Reopening from mini lost archive context");
             if (player.PlayCalls != playsBeforeReopen)
                 throw new Exception("Reopening full viewer restarted music playback instead of continuing it");
             string secondTemp = (await ArchiveService.ExtractEntryToTempFileAsync(Path.Combine(archivePath, "b", "same.vgm")))!;
-            var reopenedSecondTemp = new MusicPlayerControl(player);
+            var reopenedSecondTemp = new MusicPlayerControl(player, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             if (!reopenedSecondTemp.Load(secondTemp) || player.PlayCalls != playsBeforeReopen)
                 throw new Exception("Reopening full viewer with alternative temp extraction must preserve current playback");
             reopenedSecondTemp.Close();
             list.SelectedIndex = 0;
             await viewer.PlaySelectedTrackAsync(); // .. to archive root
             if (!list.SelectedItem!.ToString()!.EndsWith("  b")) throw new Exception("Parent entry did not select exited archive folder");
-            viewer.HandleKey(System.Windows.Input.Key.Up, System.Windows.Input.ModifierKeys.Alt);
+            viewer.HandleKey(System.Windows.Input.Key.Back, System.Windows.Input.ModifierKeys.None); // アーカイブの最上位から外へ
             if (!list.SelectedItem!.ToString()!.EndsWith("songs.zip")) throw new Exception("Leaving archive must select the archive file");
             await viewer.PlaySelectedTrackAsync(); // re-enter archive
             if (list.Items.Count != 3) throw new Exception("Cannot reopen archive from full viewer");
@@ -114,7 +119,7 @@ internal static class MusicFileListRendering
             string local = Path.Combine(root, "local.vgm"); File.WriteAllText(local, "local");
             File.WriteAllText(Path.Combine(root, "second.vgz"), "second");
             for (int i = 0; i < 16; i++) File.WriteAllText(Path.Combine(root, $"track{i:D2}.vgm"), "track");
-            var localViewer = new MusicPlayerControl(player);
+            var localViewer = new MusicPlayerControl(player, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             localViewer.Resources["PrimaryText"] = Brushes.LightGray;
             localViewer.Resources["MutedText"] = Brushes.SlateGray;
             localViewer.Resources["AccentText"] = Brushes.LightBlue;
@@ -145,7 +150,12 @@ internal static class MusicFileListRendering
             if (logRows == 4) await VerifyTitlesAsync(root, player);
             Console.WriteLine($"PASS music hierarchy navigation, playback, file-list resize and paging at 100/125/150/200% DPI with logRows={logRows}");
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            // 後片付けの失敗で本来の検査結果を隠さない。
+            try { Directory.Delete(root, true); }
+            catch (IOException ex) { Console.WriteLine($"NOTE temp folder left: {root} ({ex.Message})"); }
+        }
     }
 
     private static void VerifyLayoutAndPaging(MusicPlayerControl viewer, ListBox list,
@@ -218,7 +228,7 @@ internal static class MusicFileListRendering
         {
             pane.SetSort(mode, ascending, directoriesFirst: ascending);
             await pane.LoadAsync(folder, "track2.vgm");
-            var viewer = new MusicPlayerControl(player, pane);
+            var viewer = new MusicPlayerControl(player, pane, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             if (!viewer.Load(playing) || viewer.BrowsePath != folder || viewer.SelectedBrowsePath != pane.SelectedItem?.FullPath)
                 throw new Exception("Full player must start at the selected filer track, independently of current audio");
             var list = (ListBox)viewer.FindName("TrackListBox");
@@ -239,7 +249,7 @@ internal static class MusicFileListRendering
             await pane.LoadAsync(nested, "track10.vgm");
             MatchPane();
             viewer.Close();
-            var fromArchive = new MusicPlayerControl(player, pane);
+            var fromArchive = new MusicPlayerControl(player, pane, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             if (!fromArchive.Load(playing) || fromArchive.BrowsePath != nested ||
                 fromArchive.SelectedBrowsePath != Path.Combine(nested, "track10.vgm"))
                 throw new Exception("Archive selector lost the original virtual selection");
@@ -247,7 +257,7 @@ internal static class MusicFileListRendering
         }
         if (player.CurrentFilePath != playing || player.PlayCalls != playCalls)
             throw new Exception("Opening the selector at the filer cursor restarted playback");
-        var selected = new MusicPlayerControl(player, pane);
+        var selected = new MusicPlayerControl(player, pane, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
         selected.Load(playing);
         await selected.PlaySelectedTrackAsync();
         if (player.PlayCalls != playCalls + 1 || selected.FilePath != pane.SelectedItem!.FullPath ||
@@ -285,6 +295,18 @@ internal static class MusicFileListRendering
         return output.ToArray();
     }
 
+    private static byte[] CreateS98(string? title, int version = 3, bool utf8 = true)
+    {
+        byte[] header = new byte[33]; "S980"u8.CopyTo(header); header[3] = (byte)('0' + version);
+        BitConverter.GetBytes(32).CopyTo(header, 20); header[32] = 0xfd;
+        if (title == null) return header;
+        BitConverter.GetBytes(33).CopyTo(header, 16);
+        var encoding = utf8 ? System.Text.Encoding.UTF8 : System.Text.CodePagesEncodingProvider.Instance.GetEncoding(932)!;
+        byte[] text = encoding.GetBytes(version == 3 ? "title=" + title + "\r\nartist=Test\n" : title);
+        return [.. header, .. (version == 3 ? "[S98]"u8.ToArray() : Array.Empty<byte>()),
+            .. (utf8 ? new byte[] { 0xef, 0xbb, 0xbf } : Array.Empty<byte>()), .. text, 0];
+    }
+
     private static byte[] CreateMdx(string title) =>
         [.. System.Text.CodePagesEncodingProvider.Instance.GetEncoding(932)!.GetBytes(title), 0x0d, 0x0a, 0x1a, 0];
 
@@ -297,12 +319,16 @@ internal static class MusicFileListRendering
         File.WriteAllBytes(Path.Combine(folder, "a.vgm"), CreateVgm("Song A", "曲A"));
         File.WriteAllBytes(Path.Combine(folder, "b.vgz"), Gzip(CreateVgm("Song B")));
         File.WriteAllBytes(Path.Combine(folder, "c.vgm"), CreateVgm(null));
+        File.WriteAllBytes(Path.Combine(folder, "d.S98"), CreateS98("日本語S98曲"));
+        File.WriteAllBytes(Path.Combine(folder, "e.s98"), CreateS98(null));
+        File.WriteAllBytes(Path.Combine(folder, "f.s98"), CreateS98("旧形式の曲", 1, false));
         File.WriteAllBytes(Path.Combine(folder, "m.mdx"), CreateMdx("MDX ONE"));
         File.WriteAllBytes(Path.Combine(folder, "much-longer-name.mdx"), CreateMdx("二番目"));
         string archive = Path.Combine(folder, "z.zip");
         using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
         {
             using (var entry = zip.CreateEntry("in/z.vgz").Open()) entry.Write(Gzip(CreateVgm("Song Z")));
+            using (var entry = zip.CreateEntry("in/s.s98").Open()) entry.Write(CreateS98("書庫の曲", 3, false));
             using (var entry = zip.CreateEntry("in/y.mdx").Open()) entry.Write(CreateMdx("Archived MDX"));
         }
 
@@ -315,7 +341,12 @@ internal static class MusicFileListRendering
                 VgmFile.ReadGd3Title(new MemoryStream(CreateVgm(null))) != "")
                 throw new Exception("GD3 title reader must prefer the Japanese title, read VGZ and ignore files without GD3");
 
-            var viewer = new MusicPlayerControl(player);
+            if (S98Decoder.ReadTitle(new MemoryStream(CreateS98("日本語S98曲"))) != "日本語S98曲" ||
+                S98Decoder.ReadTitle(new MemoryStream(CreateS98("旧形式の曲", 1, false))) != "旧形式の曲" ||
+                S98Decoder.ReadTitle(new MemoryStream(CreateS98(null))) != "" ||
+                S98Decoder.ReadTitle(new MemoryStream(new byte[4])) != "")
+                throw new Exception("S98 title reader must support UTF-8/SJIS and absent/truncated tags");
+            var viewer = new MusicPlayerControl(player, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             viewer.Resources["PrimaryText"] = Brushes.LightGray;
             viewer.Measure(new Size(900, 600)); viewer.Arrange(new Rect(0, 0, 900, 600)); viewer.UpdateLayout();
             if (!viewer.Load(Path.Combine(folder, "a.vgm"))) throw new Exception("Cannot load the title test track");
@@ -328,7 +359,9 @@ internal static class MusicFileListRendering
                 for (int i = 0; i < 200 && !done(); i++) await Task.Delay(25);
                 if (!done()) throw new Exception("Titles were not read: " + what + " | " + string.Join(" | ", list.Items.Cast<object>()));
             }
-            await WaitFor(() => Row("a.vgm").Head.EndsWith("曲A") && Row("m.mdx").Title.Length > 0, "local folder");
+            await WaitFor(() => Row("a.vgm").Head.EndsWith("曲A") && Row("m.mdx").Title.Length > 0 && Row("d.S98").Head.EndsWith("日本語S98曲"), "local folder");
+            if (!Row("e.s98").Head.EndsWith("e.s98") || !Row("f.s98").Head.EndsWith("旧形式の曲"))
+                throw new Exception("S98 missing-title fallback or old tag failed");
             var m = Row("m.mdx"); var longer = Row("much-longer-name.mdx");
             if (!Row("b.vgz").Head.EndsWith("Song B") || !Row("c.vgm").Head.EndsWith("c.vgm") || Row("a.vgm").Title != "")
                 throw new Exception("VGM rows must show the GD3 title (or the file name without one) in place of the name");
@@ -337,15 +370,17 @@ internal static class MusicFileListRendering
                 throw new Exception($"MDX titles must line up in one column: {m.HeadWidth} / {longer.HeadWidth}");
 
             viewer.HandleKey(System.Windows.Input.Key.T, System.Windows.Input.ModifierKeys.None);
-            if (MusicPlayerControl.ShowVgmTitles || !Row("a.vgm").Head.EndsWith("a.vgm") || !Row("b.vgz").Head.EndsWith("b.vgz") || Row("m.mdx").Title != "MDX ONE")
+            if (!Row("d.S98").Head.EndsWith("d.S98") || !Row("f.s98").Head.EndsWith("f.s98") || MusicPlayerControl.ShowVgmTitles || !Row("a.vgm").Head.EndsWith("a.vgm") || !Row("b.vgz").Head.EndsWith("b.vgz") || Row("m.mdx").Title != "MDX ONE")
                 throw new Exception("T must switch VGM rows to file names and keep MDX titles");
             viewer.HandleKey(System.Windows.Input.Key.T, System.Windows.Input.ModifierKeys.None);
-            if (!Row("a.vgm").Head.EndsWith("曲A")) throw new Exception("T again must bring the GD3 titles back");
+            if (!Row("d.S98").Head.EndsWith("日本語S98曲") || !Row("a.vgm").Head.EndsWith("曲A")) throw new Exception("T again must bring the GD3 titles back");
 
             viewer.NavigateToDirectory(Path.Combine(archive, "in"));
-            await WaitFor(() => Row("z.vgz").Head.EndsWith("Song Z") && Row("y.mdx").Title == "Archived MDX", "archive");
+            await WaitFor(() => Row("z.vgz").Head.EndsWith("Song Z") && Row("y.mdx").Title == "Archived MDX" && Row("s.s98").Head.EndsWith("書庫の曲"), "archive");
+            viewer.HandleKey(System.Windows.Input.Key.T, System.Windows.Input.ModifierKeys.None);
+            if (!Row("s.s98").Head.EndsWith("s.s98")) throw new Exception("Archive S98 T toggle failed");
             viewer.Close();
-            Console.WriteLine("PASS VGM rows show GD3 titles (T toggles file names), MDX titles line up, also inside archives");
+            Console.WriteLine("PASS VGM/S98 rows show GD3 titles (T toggles file names), MDX titles line up, also inside archives");
         }
         finally { MusicPlayerControl.ShowVgmTitles = saved; }
     }
@@ -360,6 +395,7 @@ internal static class MusicFileListRendering
 
     private sealed class Player : IMusicPlaybackService
     {
+        public int VolumePercent { get; set; } = 50;
         public int PlayCalls { get; private set; }
         public string? CurrentFilePath { get; private set; }
         public bool IsPlaying => CurrentFilePath != null;
@@ -368,7 +404,7 @@ internal static class MusicFileListRendering
         public event Action? PlaybackStopped { add { } remove { } }
         public event Action? PlaybackPaused { add { } remove { } }
         public event Action? PlaybackResumed { add { } remove { } }
-        public bool CanPlay(string path) => Path.GetExtension(path).ToLowerInvariant() is ".vgm" or ".vgz" or ".mdx";
+        public bool CanPlay(string path) => Path.GetExtension(path).ToLowerInvariant() is ".vgm" or ".vgz" or ".mdx" or ".s98";
         public bool Play(string path) { PlayCalls++; CurrentFilePath = path; return File.Exists(path); }
         public void TogglePause() { }
         public void Stop() { }

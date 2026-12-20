@@ -44,6 +44,8 @@ public interface IMusicPlaybackBackend : IDisposable
 /// </summary>
 public interface IMusicPlaybackService
 {
+    /// <summary>PC再生音の音量。0～100。フェード倍率とは独立。</summary>
+    int VolumePercent { get; set; }
     string? CurrentFilePath { get; }
     bool IsPlaying { get; }
     bool IsPaused { get; }

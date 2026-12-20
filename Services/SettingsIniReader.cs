@@ -5,7 +5,7 @@ using MirrorFlux.Input;
 namespace MirrorFlux.Services;
 
 /// <summary>
-/// INI の文字列を読み、設定に変換する。古い形式の名前や、後から増えた既定のキー・拡張子の割り当ても補う。
+/// INIの文字列を設定に変換する。キーと拡張子は明記された行だけを使い、補完・置換しない。
 /// </summary>
 internal static class SettingsIniReader
 {
@@ -14,12 +14,13 @@ internal static class SettingsIniReader
     /// </summary>
     public static AppSettings Parse(string text)
     {
-        var settings = new AppSettings();
+        var settings = AppSettings.CreateForIni();
         var lines = text.Split('\n');
         var loadedKeyBindings = new List<KeyBindingItem>();
         var loadedExtBindings = new List<ExtBindingItem>();
         string section = "";
         string? keyContext = "file";
+        CommandMenu? menu = null;
         foreach (var rawLine in lines)
         {
             // 空行とコメント行を飛ばす。
@@ -29,11 +30,28 @@ internal static class SettingsIniReader
                 continue;
             }
 
-            // セクション見出し。「keys.」のセクションならキー割り当ての対象を切り替える。
+            // セクション見出し。「keys.」のセクションならキー割り当ての対象を切り替える。「menu.」なら外部実行メニューを読む。
             if (IniDocument.TrySection(line, out var header))
             {
                 section = header;
                 keyContext = section.StartsWith("keys.") ? section[5..] : null;
+                menu = null;
+                if (section.StartsWith("menu."))
+                {
+                    string name = line.Trim()[1..^1].Trim()[5..].Trim();
+                    if (CommandMenu.IsValidName(name))
+                    {
+                        menu = new CommandMenu { Name = name };
+                        settings.CommandMenus[name] = menu;
+                    }
+                    else settings.MenuWarnings.Add($"メニュー名を確認してください: {line}");
+                }
+                continue;
+            }
+            // メニューの行。読めない行は起動時のログで知らせる。
+            if (section.StartsWith("menu."))
+            {
+                if (menu != null && !menu.TryAddLine(line)) settings.MenuWarnings.Add($"[menu.{menu.Name}] の行を確認してください: {line}");
                 continue;
             }
             // 「>」はキー割り当て。ファイル一覧用とビューアー用で読み方を分ける。
@@ -64,20 +82,13 @@ internal static class SettingsIniReader
                 continue;
             }
 
-            // 「%名前 値」の変数。値のない %jumpPath は登録の削除として扱う。それ以外は「名前=値」の形として読む。
+            // 値なしの「%名前」も空値として読み、設定ごとに解除または無効値として扱う。
             if (line.StartsWith('%'))
             {
                 var sepIndex = line.IndexOfAny(['\t', ' ', '=']);
-                if (sepIndex > 1)
-                {
-                    var key = line[1..sepIndex].Trim();
-                    var value = line[(sepIndex + 1)..].Trim();
-                    if (IniDocument.AllowsVariable(section, key)) ApplyKey(settings, key, value);
-                }
-                else if (line.StartsWith("%jumpPath", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (IniDocument.AllowsVariable(section, line[1..])) ApplyKey(settings, line[1..], "");
-                }
+                var key = (sepIndex < 0 ? line[1..] : line[1..sepIndex]).Trim();
+                var value = sepIndex < 0 ? "" : line[(sepIndex + 1)..].Trim();
+                if (key.Length > 0 && IniDocument.AllowsVariable(section, key)) ApplyKey(settings, key, value);
             }
             else
             {
@@ -91,134 +102,11 @@ internal static class SettingsIniReader
             }
         }
 
-        // キー割り当てがあれば置き換え、書かれていないファンクションキーの既定を補う。
-        if (loadedKeyBindings.Count > 0)
-        {
-            settings.KeyBindings = loadedKeyBindings;
-            foreach (var binding in FunctionKeyBindings.CreateDefaults())
-                if (!loadedKeyBindings.Any(b => b.Key == binding.Key && b.Modifiers == binding.Modifiers))
-                    loadedKeyBindings.Add(binding);
-        }
+        // 未定義キーは補完しない。空のキー設定もそのまま保持する。
+        settings.KeyBindings = loadedKeyBindings;
 
-        if (loadedExtBindings.Count > 0)
-        {
-            settings.ExtBindings = loadedExtBindings;
-        }
-
-        // 動画の拡張子の既定と、音楽などの後から増えた既定の割り当てを補う。
-        foreach (var binding in new AppSettings().ExtBindings.Where(b => b.Command == AppCommand.VideoViewer))
-            if (!settings.ExtBindings.Any(b => b.Extension.Equals(binding.Extension, StringComparison.OrdinalIgnoreCase) && b.Modifiers == binding.Modifiers))
-                settings.ExtBindings.Add(binding);
-        UpgradeLegacyMusicBindings(settings);
+        settings.ExtBindings = loadedExtBindings;
         return settings;
-    }
-
-    /// <summary>
-    /// 古い INI に足りないキー・拡張子の割り当てを補う。利用者が書いた割り当ては上書きしない。
-    /// </summary>
-    private static void UpgradeLegacyMusicBindings(AppSettings settings)
-    {
-        // チップチューンの拡張子は、Enter でサウンドバー、Shift+Enter でフル画面のプレイヤーにする。
-        // VGM/VGZ がフル画面のプレイヤー1件だけの古い既定なら、新しい既定に置き換える。
-        foreach (string extension in MirrorFlux.Services.Music.MusicFormats.Chiptune)
-        {
-            var matches = settings.ExtBindings.Where(binding =>
-                string.Equals(binding.Extension, extension, StringComparison.OrdinalIgnoreCase)).ToArray();
-            bool legacyFullViewerDefault = (extension is ".vgm" or ".vgz") && matches.Length == 1 &&
-                matches[0].Modifiers == System.Windows.Input.ModifierKeys.None &&
-                matches[0].Command == AppCommand.VgmPlayer;
-
-            if (legacyFullViewerDefault)
-            {
-                settings.ExtBindings.Remove(matches[0]);
-                matches = [];
-            }
-
-            // 割り当てがなければ、MP3 の前に2件を加える。
-            if (matches.Length == 0)
-            {
-                int audioIdx = settings.ExtBindings.FindIndex(b => string.Equals(b.Extension, ".mp3", StringComparison.OrdinalIgnoreCase));
-                var miniItem = new ExtBindingItem(extension, AppCommand.MiniPlayer, "miniplayer");
-                var fullItem = new ExtBindingItem(extension, AppCommand.VgmPlayer, "vgmplayer", System.Windows.Input.ModifierKeys.Shift);
-                if (audioIdx >= 0)
-                {
-                    settings.ExtBindings.Insert(audioIdx, miniItem);
-                    settings.ExtBindings.Insert(audioIdx + 1, fullItem);
-                }
-                else
-                {
-                    settings.ExtBindings.Add(miniItem);
-                    settings.ExtBindings.Add(fullItem);
-                }
-                continue;
-            }
-
-            // サウンドバーだけで Shift の割り当てがなければ、フル画面のプレイヤーを加える。
-            bool hasPlainMini = matches.Any(binding => binding.Modifiers == System.Windows.Input.ModifierKeys.None && binding.Command == AppCommand.MiniPlayer);
-            bool hasShiftBinding = matches.Any(binding => binding.Modifiers == System.Windows.Input.ModifierKeys.Shift);
-            if (hasPlainMini && !hasShiftBinding)
-                settings.ExtBindings.Add(new ExtBindingItem(extension, AppCommand.VgmPlayer, "vgmplayer", System.Windows.Input.ModifierKeys.Shift));
-        }
-
-        // 一般の音声ファイルはサウンドバーで開く。
-        foreach (string extension in Services.Music.MusicFormats.Audio)
-        {
-            bool hasBinding = settings.ExtBindings.Any(binding =>
-                string.Equals(binding.Extension, extension, StringComparison.OrdinalIgnoreCase));
-            if (!hasBinding)
-            {
-                settings.ExtBindings.Add(new ExtBindingItem(extension, AppCommand.MiniPlayer, "miniplayer"));
-            }
-        }
-
-        // 後から増えたキーの既定（Shift+Enter、マーク、アーカイブ、インクリメンタルサーチ、並べ替え、ジャンプリスト、ビューアー）を、空いていれば加える。
-        bool hasShiftEnter = settings.KeyBindings.Any(binding =>
-            binding.Key is System.Windows.Input.Key.Return or System.Windows.Input.Key.Enter &&
-            binding.Modifiers == System.Windows.Input.ModifierKeys.Shift);
-        if (!hasShiftEnter)
-            settings.KeyBindings.Add(new KeyBindingItem(System.Windows.Input.Key.Return, System.Windows.Input.ModifierKeys.Shift,
-                AppCommand.ExtExecWindows, "extexecwin"));
-        foreach (var (key, modifiers, command, name) in new[] {
-            (System.Windows.Input.Key.A, System.Windows.Input.ModifierKeys.None, AppCommand.MarkAll, "markall"),
-            (System.Windows.Input.Key.A, System.Windows.Input.ModifierKeys.Shift, AppCommand.MarkClear, "markclear"),
-            (System.Windows.Input.Key.A, System.Windows.Input.ModifierKeys.Control, AppCommand.Archive, "archive"),
-            (System.Windows.Input.Key.I, System.Windows.Input.ModifierKeys.None, AppCommand.IncrementalSearch, "incrimentalsearch") })
-            if (!settings.KeyBindings.Any(b => b.Key == key && b.Modifiers == modifiers))
-                settings.KeyBindings.Add(new KeyBindingItem(key, modifiers, command, name));
-        if (!settings.KeyBindings.Any(b => b.Key == System.Windows.Input.Key.S && b.Modifiers == System.Windows.Input.ModifierKeys.None))
-            settings.KeyBindings.Add(new KeyBindingItem(System.Windows.Input.Key.S, System.Windows.Input.ModifierKeys.None, AppCommand.Sort, "sort"));
-        // ファイル操作の中止は、どのキーにも割り当てていなければ Esc に割り当てる。
-        if (!settings.KeyBindings.Any(b => b.Command == AppCommand.OperationCancel) &&
-            !settings.KeyBindings.Any(b => b.Key == System.Windows.Input.Key.Escape && b.Modifiers == System.Windows.Input.ModifierKeys.None))
-            settings.KeyBindings.Add(new KeyBindingItem(System.Windows.Input.Key.Escape, System.Windows.Input.ModifierKeys.None, AppCommand.OperationCancel, "opcancel"));
-        if (!settings.KeyBindings.Any(b => b.Key == System.Windows.Input.Key.F10 && b.Modifiers == System.Windows.Input.ModifierKeys.None))
-            settings.KeyBindings.Add(new KeyBindingItem(System.Windows.Input.Key.F10, System.Windows.Input.ModifierKeys.None, AppCommand.JumpList, "jumplist"));
-        foreach (var (modifiers, command, name) in new[] {
-            (System.Windows.Input.ModifierKeys.None, AppCommand.TextViewer, "textviewer"),
-            (System.Windows.Input.ModifierKeys.Shift, AppCommand.HexViewer, "hexviewer") })
-            if (!settings.KeyBindings.Any(b => b.Key == System.Windows.Input.Key.V && b.Modifiers == modifiers))
-                settings.KeyBindings.Add(new KeyBindingItem(System.Windows.Input.Key.V, modifiers, command, name));
-
-        // 後から増えた拡張子の既定（ソース・文書はテキストビューアー、PDF は PDF ビューアー、AI は PNG の前に画像ビューアー）を加える。
-        foreach (string extension in new[] { ".c", ".cpp", ".h", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".doc", ".man", ".text" })
-            if (!settings.ExtBindings.Any(binding => string.Equals(binding.Extension, extension, StringComparison.OrdinalIgnoreCase)))
-                settings.ExtBindings.Add(new ExtBindingItem(extension, AppCommand.TextViewer, "textviewer"));
-
-        if (!settings.ExtBindings.Any(b => string.Equals(b.Extension, ".cfg", StringComparison.OrdinalIgnoreCase)))
-            settings.ExtBindings.Add(new ExtBindingItem(".cfg", AppCommand.TextViewer, "textviewer"));
-
-        if (!settings.ExtBindings.Any(b => string.Equals(b.Extension, ".pdf", StringComparison.OrdinalIgnoreCase)))
-            settings.ExtBindings.Add(new ExtBindingItem(".pdf", AppCommand.PdfViewer, "pdfviewer"));
-
-        if (!settings.ExtBindings.Any(b => string.Equals(b.Extension, ".ai", StringComparison.OrdinalIgnoreCase)))
-        {
-            int pngIdx = settings.ExtBindings.FindIndex(b => string.Equals(b.Extension, ".png", StringComparison.OrdinalIgnoreCase));
-            var aiItem = new ExtBindingItem(".ai", AppCommand.GraphicViewer, "graphicviewer");
-            if (pngIdx >= 0)
-                settings.ExtBindings.Insert(pngIdx, aiItem);
-            else
-                settings.ExtBindings.Add(aiItem);
-        }
     }
 
     /// <summary>
@@ -226,6 +114,7 @@ internal static class SettingsIniReader
     /// </summary>
     private static void ApplyKey(AppSettings s, string key, string value)
     {
+        if (value == "\"\"") value = "";
         // テーマ色。値の最初の語だけを使い、古い名前は今の名前に直す。
         if (key.StartsWith("theme_", StringComparison.OrdinalIgnoreCase) && key.Length > 6)
         {
@@ -243,12 +132,11 @@ internal static class SettingsIniReader
             else s.JumpPaths[jumpSlot] = JumpListService.NormalizeIniValue(value);
             return;
         }
-        if (value.Length == 0) return;
-
         // 拡張子ごとの構文の割り当てと、ファンクションキーの表示名。
         if (key.StartsWith("tvsyntax_", StringComparison.OrdinalIgnoreCase))
         {
-            s.TVSyntaxMappings[key[9..].TrimStart('.')] = value;
+            string extension = key[9..].TrimStart('.');
+            s.TVSyntaxMappings[extension] = value.Length == 0 ? "none" : value;
             return;
         }
         if (AppSettings.TryGetFunctionLabelSlot(s, key.ToLowerInvariant(), out string[] labels, out int labelIndex))
@@ -256,11 +144,20 @@ internal static class SettingsIniReader
             labels[labelIndex] = value;
             return;
         }
+        // 任意指定のパス・個別ソートは空欄で解除できる。数値・色などは空欄を採用しない。
+        switch (key.ToLowerInvariant())
+        {
+            case "imageeditorpath": s.ImageEditorPath = value.Trim().Trim('"'); return;
+            case "pdxsearchpaths": s.PdxSearchPaths = value; return;
+            case "tvsyntaxpath": s.TVSyntaxPath = value; return;
+            case "leftsort" or "leftsortmode" or "sortl" or "left_sort": s.LeftSortMode = value.ToLowerInvariant(); return;
+            case "rightsort" or "rightsortmode" or "sortr" or "right_sort": s.RightSortMode = value.ToLowerInvariant(); return;
+        }
+        if (value.Length == 0) return;
         switch (key.ToLowerInvariant())
         {
             // テキストビューアーの構文ハイライトと音楽再生の設定。
             case "tvhighlight": s.TVHighlight = value is "1" or "true" or "on"; break;
-            case "tvsyntaxpath": s.TVSyntaxPath = value; break;
             case "tvcolorcomment": s.TVColorComment = value; break;
             case "tvcolorkeyword": s.TVColorKeyword = value; break;
             case "tvcolorstring": s.TVColorString = value; break;
@@ -275,7 +172,6 @@ internal static class SettingsIniReader
             case "tvcolorscenariovoice": s.TVColorScenarioVoice = value; break;
             case "tvcolorurl": s.TVColorUrl = value; break;
             case "tvcolorsection": s.TVColorSection = value; break;
-            case "pdxsearchpaths": s.PdxSearchPaths = value; break;
             case "nd6-ndsif" or "nd6_ndsif" or "nd6ndsif":
                 s.Nd6Ndsif = ParseBool(value, false); break;
             case "nd7-ndsif" or "nd7_ndsif" or "nd7ndsif":
@@ -331,12 +227,6 @@ internal static class SettingsIniReader
                 break;
             case "sortmode" or "sort" or "sort_mode":
                 s.SortMode = value.Trim().ToLowerInvariant();
-                break;
-            case "leftsort" or "leftsortmode" or "sortl" or "left_sort":
-                s.LeftSortMode = value.Trim().ToLowerInvariant();
-                break;
-            case "rightsort" or "rightsortmode" or "sortr" or "right_sort":
-                s.RightSortMode = value.Trim().ToLowerInvariant();
                 break;
 
             // 古い形式のテーマ色の名前。

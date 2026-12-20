@@ -1,6 +1,5 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;

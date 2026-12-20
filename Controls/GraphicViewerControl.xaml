@@ -8,29 +8,6 @@
              Focusable="True"
              Background="{DynamicResource ScreenBackground}">
   <!-- グラフィックビューア。画像を表示するキャンバスに、読み込み中・エラーの表示を重ねる。 -->
-  <UserControl.Resources>
-    <!-- 透過部分の確認用に背景へ使う市松模様。 -->
-    <DrawingBrush x:Key="CheckerboardBrush" Viewport="0,0,16,16" ViewportUnits="Absolute" TileMode="Tile">
-      <DrawingBrush.Drawing>
-        <DrawingGroup>
-          <GeometryDrawing Brush="{DynamicResource ViewerChromeBackground}">
-            <GeometryDrawing.Geometry>
-              <RectangleGeometry Rect="0,0,16,16" />
-            </GeometryDrawing.Geometry>
-          </GeometryDrawing>
-          <GeometryDrawing Brush="{DynamicResource ViewerChromeBorder}">
-            <GeometryDrawing.Geometry>
-              <GeometryGroup>
-                <RectangleGeometry Rect="0,0,8,8" />
-                <RectangleGeometry Rect="8,8,8,8" />
-              </GeometryGroup>
-            </GeometryDrawing.Geometry>
-          </GeometryDrawing>
-        </DrawingGroup>
-      </DrawingBrush.Drawing>
-    </DrawingBrush>
-  </UserControl.Resources>
-
   <Grid x:Name="RootGrid"
         Background="{DynamicResource ScreenBackground}"
         ClipToBounds="True"

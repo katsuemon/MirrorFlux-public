@@ -25,7 +25,7 @@ struct Opm {
     ymfm::ym2151 chip;
     struct Write { uint8_t reg, value; };
     std::deque<Write> pending;
-    uint64_t sampleCounter = 0, keyReady[8] = {};
+    uint64_t sampleCounter = 0, keyReady[8] = {}, testReady = 0;
     double clocks, phase = 0, ratio;
     int32_t lastL = 0, lastR = 0, nextL = 0, nextR = 0;
     Opm(uint32_t clock, uint32_t rate) : chip(host), clocks(double(clock) / chip.sample_rate(clock)),
@@ -35,8 +35,12 @@ struct Opm {
         while (!pending.empty()) {
             const auto& w = pending.front(); int ch = w.reg == 8 ? w.value & 7 : -1;
             if (ch >= 0 && sampleCounter < keyReady[ch]) break;
+            // Test register 0x01: ymfm applies the LFO-reset bit only while clocking, so a
+            // set/clear pair (MXDRV MH key-on sync) must straddle at least one sample.
+            if (w.reg == 1 && sampleCounter < testReady) break;
             chip.write(0, w.reg); chip.write(1, w.value);
             if (ch >= 0) keyReady[ch] = sampleCounter + 1;
+            if (w.reg == 1) testReady = sampleCounter + 1;
             pending.pop_front();
         }
         ymfm::ym2151::output_data output;

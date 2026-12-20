@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
-using System.Windows.Media;
 using MirrorFlux.Models;
 
 namespace MirrorFlux.Services;
@@ -46,7 +45,8 @@ public static class LogInlinesBehavior
         tb.Inlines.Add(new Run(" "));
 
         // 本文は「[ ]」で囲んだ部分を強調色、残りを通常の文字色にする。
-        var parts = BracketRegex.Split(log.Message);
+        // ファイル名の分かれた濁点（NFD）は表示のときだけ1文字にまとめる。
+        var parts = BracketRegex.Split(ScreenText.Compose(log.Message));
         foreach (var part in parts)
         {
             if (string.IsNullOrEmpty(part)) continue;

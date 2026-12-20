@@ -29,7 +29,7 @@ public partial class TextViewerControl : UserControl, IViewerControl
     private DateTime _writeTime;
     private int _bom, _generation;
     private TextDocument? _preparedDocument;
-    private readonly DispatcherTimer _refreshTimer, _searchTimer;
+    private readonly DispatcherTimer _refreshTimer, _searchTimer, _markdownMapTimer;
     private Window? _hostWindow;
     private CancellationTokenSource _loadCancellation = new(), _searchCancellation = new();
     private readonly MatchRenderer _renderer;
@@ -50,9 +50,11 @@ public partial class TextViewerControl : UserControl, IViewerControl
     public event Action<int>? FileNavigationRequested;
 
     /// <summary>エディターの描画部品・イベント・タイマーを組み立てる。</summary>
-    public TextViewerControl()
+    private readonly ViewerFunctionBinding[] _keyBindings;
+    public TextViewerControl(IEnumerable<ViewerFunctionBinding>? bindings = null)
     {
         InitializeComponent();
+        _keyBindings = (bindings ?? []).Where(b => b.Viewer is "text" or "hex").ToArray();
         // リンクの自動判定を切り、改行記号とリンクの表示部品を登録する。標準キャレットは透明にし、独自のボックスカーソルで描く。
         Editor.Options.EnableHyperlinks = false;
         Editor.TextArea.TextView.ElementGenerators.Add(new LineEndingElementGenerator());
@@ -80,6 +82,15 @@ public partial class TextViewerControl : UserControl, IViewerControl
         _refreshTimer.Tick += async (_, _) => await RefreshFromDiskAsync();
         _searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _searchTimer.Tick += (_, _) => { _searchTimer.Stop(); PendingSearch = SearchAsync(); };
+        // Markdown表示のスクロールと組版の変化をミニマップに伝える。縮図は、組版と大きさの変化が落ち着いてから作る。
+        _markdownMapTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _markdownMapTimer.Tick += (_, _) => { _markdownMapTimer.Stop(); BuildMarkdownMap(); };
+        MarkdownViewer.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
+        {
+            if (!_markdown) return;
+            if (e.ExtentHeightChange != 0 || e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) QueueMarkdownMap();
+            Minimap.InvalidateVisual();
+        }));
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         _ready = true;
@@ -271,12 +282,33 @@ public partial class TextViewerControl : UserControl, IViewerControl
         Inspector.Visibility = ByteSearchToggle.Visibility = _hex ? Visibility.Visible : Visibility.Collapsed;
         RegexToggle.IsEnabled = CaseToggle.IsEnabled = !_hex;
 
-        // ミニマップの行数・内容・表示範囲・クリック移動を、テキストかHEXにつなぐ。
+        // ミニマップの行数・内容・表示範囲・クリック移動を、表示中の形式につなぐ。
         Minimap.Count = () => _hex ? HexView.RowCount : Editor.Document.LineCount;
         Minimap.ReadLine = index => _hex ? HexView.MiniLine(index) : MiniLine(index);
-        Minimap.Viewport = () => _hex ? HexView.Viewport() : TextViewport();
-        Minimap.Navigate = position => { if (_hex) HexView.Navigate(position); else { int line = Math.Clamp(1 + (int)(position * Editor.Document.LineCount), 1, Editor.Document.LineCount); Editor.CaretOffset = Editor.Document.GetLineByNumber(line).Offset; Editor.ScrollToLine(line); } };
+        Minimap.Viewport = () => _hex ? HexView.Viewport() : _markdown ? MarkdownViewport() : TextViewport();
+        Minimap.Navigate = position => { if (_hex) HexView.Navigate(position); else if (_markdown) NavigateMarkdown(position); else { int line = Math.Clamp(1 + (int)(position * Editor.Document.LineCount), 1, Editor.Document.LineCount); Editor.CaretOffset = Editor.Document.GetLineByNumber(line).Offset; Editor.ScrollToLine(line); } };
+        if (_markdown) QueueMarkdownMap(); else { _markdownMapTimer.Stop(); Minimap.SetPage(null); }
         Minimap.RefreshContent(); UpdateStatus();
+    }
+    /// <summary>Markdown表示の縮図を作り直す予約をする。できるまでは長さだけを合わせておく。</summary>
+    private void QueueMarkdownMap()
+    {
+        double extent = FindScrollViewer(MarkdownViewer)?.ExtentHeight ?? 0;
+        Minimap.SetPage(new(MarkdownViewer.Document is { } document ? MinimapPage.RowsOf(document, extent) : 0, Minimap.Page?.Lines ?? []));
+        _markdownMapTimer.Stop(); _markdownMapTimer.Start();
+    }
+    private void BuildMarkdownMap()
+    {
+        if (_closed || !_markdown || MarkdownViewer.Document is not { } document || FindScrollViewer(MarkdownViewer) is not { ExtentHeight: > 0 } scroll) return;
+        Minimap.SetPage(MinimapPage.FromDocument(document, scroll.VerticalOffset, scroll.ExtentHeight, Math.Max(100, (int)Minimap.ActualHeight)));
+    }
+    /// <summary>Markdown表示で見えている範囲を、文書全体の高さに対する割合で返す。</summary>
+    private (double, double) MarkdownViewport() => FindScrollViewer(MarkdownViewer) is { ExtentHeight: > 0 } scroll
+        ? (scroll.VerticalOffset / scroll.ExtentHeight, Math.Min(1, scroll.ViewportHeight / scroll.ExtentHeight)) : (0, 1);
+    /// <summary>ミニマップで指した位置が画面の中央に来るように、Markdown表示をスクロールする。</summary>
+    private void NavigateMarkdown(double position)
+    {
+        if (FindScrollViewer(MarkdownViewer) is { } scroll) scroll.ScrollToVerticalOffset(position * scroll.ExtentHeight - scroll.ViewportHeight / 2);
     }
     /// <summary>ミニマップ用に1行の先頭110文字を返す。</summary>
     private string MiniLine(int index)
@@ -306,10 +338,6 @@ public partial class TextViewerControl : UserControl, IViewerControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _notice = "更新待ち: " + ex.Message; UpdateStatus(); }
     }
-    private void GoStart()
-    {
-        Editor.Select(0, 0); Editor.ScrollToHome();
-    }
     /// <summary>末尾へ移動する。</summary>
     private void GoEnd()
     {
@@ -319,9 +347,9 @@ public partial class TextViewerControl : UserControl, IViewerControl
     /// <summary>ビューアを閉じ、読み込み・検索・タイマーを止めて内容を解放する。</summary>
     public void Close()
     {
-        _closed = true; _cursorLayer.RestartBlink(); ++_generation; _loadCancellation.Cancel(); _searchCancellation.Cancel(); _refreshTimer.Stop(); _searchTimer.Stop();
+        _closed = true; _cursorLayer.RestartBlink(); ++_generation; _loadCancellation.Cancel(); _searchCancellation.Cancel(); _refreshTimer.Stop(); _searchTimer.Stop(); _markdownMapTimer.Stop();
         _bytes = []; _matches = []; Editor.Document = new TextDocument(); HexView.SetData([]); MarkdownViewer.Document = null;
-        _renderer.Matches = []; Minimap.Markers = [];
+        _renderer.Matches = []; Minimap.Markers = []; Minimap.SetPage(null);
     }
     /// <summary>ステータス行と位置表示を作り直して通知する。</summary>
     private void UpdateStatus()
@@ -548,55 +576,95 @@ public partial class TextViewerControl : UserControl, IViewerControl
     internal bool HandleKeyDown(KeyEventArgs e, ModifierKeys modifiers)
     {
         Key key = e.NormalizedKey();
-        // Shift+ファンクションキーは専用の操作へ回す。
-        if (modifiers == ModifierKeys.Shift && key >= Key.F1 && key <= Key.F12) { ExecuteShiftFunctionKey(key - Key.F1 + 1); return true; }
-        // 入力欄にいる間は F3/F4 だけを処理する。
-        if (IsPromptActive) { if (key == Key.F3 || key == Key.F4) { NextMatch(key == Key.F3); return true; } return false; }
-        if (_hex && HexView.HandleKey(key, modifiers)) return true;
-        // Ctrl系は一部だけ処理し、それ以外はエディター標準の選択・コピー・全選択・単語移動に任せる。
-        if (modifiers.HasFlag(ModifierKeys.Control))
-        {
-            if (key == Key.F) { ShowSearch(); return true; }
-            if (key == Key.G) { ShowJump(); return true; }
-            if (key == Key.C && !_markdown && Editor.SelectionLength == 0) { Copy(); return true; }
-            if (key == Key.End && _follow) { GoEnd(); return true; }
-            return false;
-        }
-        if (modifiers != ModifierKeys.None) return false;
-        // 修飾キーなしの単キー操作を処理する。
+        if (IsPromptActive) return false;
+        string viewer = _hex ? "hex" : "text";
+        var binding = _keyBindings.LastOrDefault(b => b.Viewer == viewer && b.Modifiers == modifiers &&
+            (key is >= Key.F1 and <= Key.F12 ? b.Number == key - Key.F1 + 1 && b.InputKey == null : b.InputKey == key));
+        if (binding != null) ExecuteNamedCommand(binding.Command);
+        // Consume undeclared keys rather than letting AvalonEdit/WPF apply native shortcuts.
+        return true;
+    }
+
+    private void HandleMarkdownNavigation(Key key, ModifierKeys modifiers)
+    {
+        MarkdownViewer.ApplyTemplate();
+        var scroll = FindScrollViewer(MarkdownViewer);
+        if (scroll == null) return;
         switch (key)
         {
-            case Key.Escape: case Key.Return: case Key.Q: case Key.V: CloseRequested?.Invoke(this, EventArgs.Empty); return true;
-            case Key.Home when !_markdown: GoStart(); return true;
-            case Key.End when !_markdown: GoEnd(); return true;
-            case Key.OemQuestion: ShowSearch(); return true;
-            case Key.G: case Key.J: ShowJump(); return true;
-            case Key.E: OpenWithWindowsAssociation(); return true;
-            case Key.H: ToggleHexMode(); return true;
-            case Key.C: CycleEncoding(); return true;
-            case Key.W: ToggleWrap(); return true;
-            case Key.N: Editor.ShowLineNumbers = !Editor.ShowLineNumbers; return true;
-            case Key.M: ToggleMarkdownMode(); return true;
-            case Key.T: SetFollow(!_follow); return true;
+            case Key.Up: scroll.LineUp(); break;
+            case Key.Down: scroll.LineDown(); break;
+            case Key.PageUp: scroll.PageUp(); break;
+            case Key.PageDown: scroll.PageDown(); break;
+            case Key.Home when modifiers.HasFlag(ModifierKeys.Control): scroll.ScrollToTop(); break;
+            case Key.End when modifiers.HasFlag(ModifierKeys.Control): scroll.ScrollToBottom(); break;
+            case Key.Home: scroll.PageUp(); break;
+            case Key.End: scroll.PageDown(); break;
+            case Key.Left: scroll.LineUp(); break;
+            case Key.Right: scroll.LineDown(); break;
         }
-        return false;
+        MarkdownViewer.Focus();
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
+    {
+        if (parent is ScrollViewer scroll) return scroll;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (FindScrollViewer(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+        return null;
+    }
+
+    internal void ExecuteNamedCommand(string command)
+    {
+        if (command == "none") return;
+        if (TextViewerKeyCommands.TryNavigation(command, out var key, out var modifiers))
+        {
+            if (_hex) HexView.HandleKey(key, modifiers);
+            else if (_markdown) HandleMarkdownNavigation(key, modifiers);
+            else
+            {
+                if (key is Key.Home or Key.End)
+                {
+                    int caret = Editor.CaretOffset;
+                    var line = Editor.Document.GetLineByOffset(caret);
+                    int target = modifiers.HasFlag(ModifierKeys.Control)
+                        ? (key == Key.Home ? 0 : Editor.Document.TextLength)
+                        : (key == Key.Home ? line.Offset : line.EndOffset);
+                    int anchor = Editor.SelectionLength == 0 ? caret :
+                        (caret == Editor.SelectionStart ? Editor.SelectionStart + Editor.SelectionLength : Editor.SelectionStart);
+                    if (modifiers.HasFlag(ModifierKeys.Shift))
+                        Editor.TextArea.Selection = ICSharpCode.AvalonEdit.Editing.Selection.Create(Editor.TextArea, anchor, target);
+                    else Editor.TextArea.ClearSelection();
+                    Editor.CaretOffset = target;
+                    Editor.TextArea.Caret.BringCaretToView();
+                }
+                else TextViewerKeyCommands.ExecuteTextNavigation(Editor.TextArea, key, modifiers);
+            }
+            return;
+        }
+        switch (command)
+        {
+            case "associated": OpenWithWindowsAssociation(); return;
+            case "markdown": ToggleMarkdownMode(); return;
+            case "selectall": if (_hex) HexView.HandleKey(Key.A, ModifierKeys.Control); else Editor.SelectAll(); return;
+            case "copy": if (_hex) HexView.HandleKey(Key.C, ModifierKeys.Control); else Copy(); return;
+            case "copybytes": HexView.Copy(false); return;
+            case "copytext": HexView.Copy(true); return;
+        }
+        var action = ViewerFunctionBindings.FindAction(_hex ? "hex" : "text", command);
+        if (action == null || action.Number >= 100) return;
+        if (action.Shift) ExecuteShiftFunctionKey(action.Number); else ExecuteFunctionKey(action.Number);
     }
     /// <summary>ファンクションキーの操作を実行する。F1はTEXTとHEXで別のヘルプを出す。</summary>
     public void ExecuteFunctionKey(int number)
     {
+        if (number >= 100) { var action = ViewerFunctionBindings.FindActionByNumber(_hex ? "hex" : "text", number); if (action != null) ExecuteNamedCommand(action.Command); return; }
         switch (number)
         {
-            case 1 when _hex:
-                MessageBox.Show("F2 / Ctrl+F / /: 検索\nF3 / F4: 次 / 前の一致\n" +
-                    "F5 / C: 文字コードを切替えてTEXT表示\nF6 / H: TEXT表示\n" +
-                    "F7 / Ctrl+G / G: アドレス移動（HEX / d:十進）\nF9: 再読込\nF11: ミニマップ表示切替\n" +
-                    "Shift+移動・ドラッグ: 範囲選択\nCtrl+C: 選択列の形式でコピー  Ctrl+A: 全選択\n" +
-                    "Shift+F2 / T: 末尾追従\nShift+F5: バイト列検索（?? は任意の1byte）\n" +
-                    "Shift+F6: 行幅（8 / 16 / 32byte）\nShift+F7: Endian切替\n" +
-                    "Shift+F8 / Ctrl+Shift+C: バイト列コピー\nShift+F9: 文字列コピー\n" +
-                    "E: Windows関連付けで開く\nEsc / Q / V / F12: 閉じる", "HEXビューア操作");
+            case 1:
+                MessageBox.Show(KeyBindingDisplay.ViewerHelp(_keyBindings, _hex ? "hex" : "text"),
+                    _hex ? "HEXビューア操作" : "テキストビューア操作");
                 break;
-            case 1: MessageBox.Show("F2 / Ctrl+F / /: 検索（正規表現・件数）\nF3 / F4: 次 / 前の一致\nCtrl+G / G: 行 / アドレス移動\nShift+移動・ドラッグ: 範囲選択\nCtrl+C: コピー  Ctrl+A: 全選択\nHome / End: 文書先頭 / 末尾\nF10 / W: 折り返し（初期ON）  N: 行番号\nC / F5: 文字コード  H / F6: TEXT/HEX\nT: 末尾追従  F9: 再読込\nF11: ミニマップ表示切替（クリック・ドラッグで移動）\nHEX検索: バイト列の ?? は任意の1byte\nHEX Ctrl+Shift+C: バイト列コピー\nShift+F2: 末尾追従\nShift+F3/F4: 正規表現 / 大文字小文字\nShift+F5/F6: 前 / 次ファイル（TEXT）、バイト検索 / 行幅（HEX）\nShift+F7: HEXエンディアン\nShift+F8/F9: コピー / HEX文字列コピー\nShift+F10: 色あり/色なし（再読込後も保持）\nE: Windows関連付けで開く\nM: Markdown表示切替\nEsc / Q / V / F12: 閉じる", "ビューア操作"); break;
             case 2: ShowSearch(); break;
             case 3: NextMatch(true); break;
             case 4: NextMatch(false); break;

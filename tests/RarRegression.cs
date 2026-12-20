@@ -37,6 +37,16 @@ internal static class RarRegression
                 bool closed = false; try { held.ReadByte(); } catch (ObjectDisposedException) { closed = true; }
                 check(closed, "Disposing RAR closes outstanding native entry handles");
             }
+            string comic = Path.Combine(directory, "book.cbr");
+            using (var output = File.Create(comic))
+            {
+                byte[] page = ImageLoadingRegression.Fixture("pattern.png");
+                Begin(output, 0);
+                FileEntry(output, "page.png", page, 0, page.Length, Crc(page));
+                End(output);
+            }
+            var book = ImageBook.Open(comic);
+            check(book.Count == 1 && book.Decode(0, CancellationToken.None).PixelWidth == 64, "CBR opens through the RAR adapter");
             string first = Path.Combine(directory,"split.part01.rar"), second=Path.Combine(directory,"split.part02.rar");
             using (var output=File.Create(first)) { Begin(output,0x101); FileEntry(output,"hello.txt",payload[..9],2,payload.Length,0); End(output); }
             using (var output=File.Create(second)) { Begin(output,1); FileEntry(output,"hello.txt",payload[9..],1,payload.Length,Crc(payload)); End(output); }

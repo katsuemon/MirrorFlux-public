@@ -581,8 +581,14 @@ public sealed class MusicMeterDisplay : FrameworkElement
     private string[] _labels = Array.Empty<string>();
     private double[] _peaks = Array.Empty<double>();
     private int[] _holds = Array.Empty<int>();
-    /// <summary>ピークが最大に達してから下がり始めるまでに保持するフレーム数（約270ms）。</summary>
-    internal const int PeakHoldFrames = 16;
+    /// <summary>ピークの保持フレーム数の既定値（約270ms、サウンドバー）。</summary>
+    internal const int DefaultPeakHoldFrames = 16;
+    /// <summary>ピークの1フレームあたりの落下量の既定値（最大から約0.7秒で0、サウンドバー）。</summary>
+    internal const double DefaultPeakFallPerFrame = .025;
+    /// <summary>ピークが最大に達してから下がり始めるまでに保持するフレーム数（1フレーム約1/60秒）。</summary>
+    public int PeakHoldFrames { get; set; } = DefaultPeakHoldFrames;
+    /// <summary>保持の後、ピークを1フレームごとに下げる量（レベル0〜1に対して）。</summary>
+    public double PeakFallPerFrame { get; set; } = DefaultPeakFallPerFrame;
     public bool ShowPeakDockSegment { get; set; }
     public int HiddenTopSegments { get; set; }
     public double DisplayScale { get; set; } = 1;
@@ -655,6 +661,8 @@ public sealed class MusicMeterDisplay : FrameworkElement
     /// </summary>
     public void SetLevels(double[] levels, string[] labels, bool paused = false, bool[]? envelopeTimed = null)
     {
+        // 再生中の値を受けたら、次の停止では下げ方を最初から数え直す。
+        _lastReleaseTimestamp = 0;
         // チャンネル数が変わったら、表示値とピークを作り直す。
         bool reset = _peaks.Length != levels.Length;
         if (reset)
@@ -684,10 +692,55 @@ public sealed class MusicMeterDisplay : FrameworkElement
                 double level = _levels[i];
                 if (level >= _peaks[i]) { _peaks[i] = level; _holds[i] = PeakHoldFrames; }
                 else if (_holds[i] > 0) _holds[i]--;
-                else _peaks[i] = Math.Max(level, _peaks[i] - .025);
+                else _peaks[i] = Math.Max(level, _peaks[i] - Math.Max(0.001, PeakFallPerFrame));
             }
         }
         InvalidateVisual();
+    }
+
+    /// <summary>停止後にバーを下げる速さ（1秒あたり。最大から0まで約0.3秒）。</summary>
+    internal const double ReleaseFallPerSecond = 3.6;
+    /// <summary>停止後にピークを下げる速さ（1秒あたり。保持せず、最大から0まで約0.55秒）。</summary>
+    internal const double ReleasePeakFallPerSecond = 1.8;
+    /// <summary>1回の呼び出しで進める時間の上限（秒）。描画が詰まった直後に大きく飛ばない。</summary>
+    private const double MaxReleaseStep = .05;
+    private long _lastReleaseTimestamp;
+    /// <summary>停止後の下げ方で使う時刻（Stopwatch のタイムスタンプ）。テストでは差し替える。</summary>
+    internal Func<long> ReleaseClock { get; set; } = System.Diagnostics.Stopwatch.GetTimestamp;
+
+    /// <summary>バーもピークも全部0か（停止後に下げ終わったか）。</summary>
+    public bool IsAtRest
+    {
+        get
+        {
+            for (int i = 0; i < _levels.Length; i++) if (_levels[i] > 0 || _peaks[i] > 0) return false;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 再生が止まった（曲の終わりを含む）ときに描画のたびに呼び、バーとピークを一定の速さで0まで下げる。
+    /// 下げる量は前回からの経過時間で決めるので、呼ぶ間隔がばらついても（タイマーと画面更新の両方から呼ばれても）速さは変わらない。
+    /// 通常の減衰（割合で下げる）とピークの保持は使わず、止まったことがすぐ分かるようにする。チャンネル数は変えない。
+    /// </summary>
+    public void Release()
+    {
+        long now = ReleaseClock();
+        double seconds = _lastReleaseTimestamp == 0 ? 1 / 60.0
+            : Math.Clamp((now - _lastReleaseTimestamp) / (double)System.Diagnostics.Stopwatch.Frequency, 0, MaxReleaseStep);
+        _lastReleaseTimestamp = now;
+        bool changed = false;
+        for (int i = 0; i < _levels.Length; i++)
+        {
+            double level = Math.Max(0, _levels[i] - ReleaseFallPerSecond * seconds);
+            double peak = Math.Max(level, _peaks[i] - ReleasePeakFallPerSecond * seconds);
+            if (peak < .002) peak = 0;
+            changed |= level != _levels[i] || peak != _peaks[i];
+            _levels[i] = level;
+            _peaks[i] = peak;
+            _holds[i] = 0;
+        }
+        if (changed) InvalidateVisual();
     }
     public readonly record struct SegmentLayout(int Segments, double Step, double SegmentHeight, double PlotHeight);
 
@@ -726,8 +779,6 @@ public sealed class MusicMeterDisplay : FrameworkElement
         int count = _levels.Length;
         if (count == 0) return;
         var dpi = VisualTreeHelper.GetDpi(this);
-        double pixelX = 1 / dpi.DpiScaleX;
-        double pixelY = 1 / dpi.DpiScaleY;
         bool showPeakDock = ShowPeakDockSegment && _labels.Length == 0;
         var layout = ComputeSegmentLayout(height, dpi.DpiScaleY, DisplayScale, ShowPeakDockSegment, _labels.Length > 0, HiddenTopSegments, FillPlotHeight);
         int segments = layout.Segments;
@@ -947,7 +998,7 @@ public sealed class MusicKeyboardDisplay : FrameworkElement
     }
 
     /// <summary>
-    /// チャンネルの状態から光らせる鍵と音程の棒を決める。キーオン中の音名は押した時点の音を保ち、
+    /// チャンネルの状態から光らせる鍵と音程の棒を決める。キーオン中の音名は現在の音符に追従（ポルタメント中は開始音に留まる）し、
     /// 音程の棒は前回からの経過時間に応じてなめらかに追従させる。
     /// </summary>
     public void SetChannels(MusicChannelSnapshot[] channels)
@@ -964,11 +1015,11 @@ public sealed class MusicKeyboardDisplay : FrameworkElement
         int count = Math.Min(channels.Length, PitchTimeline.MaxChannels);
         for (int i = 0; i < count; i++)
         {
-            // 新しいキーオン（キー世代かノート番号の変化）なら、押した音を記録し直す。
+            // キーオン世代は音程補間の切り替えに使い、光る鍵は毎回現在の音符へ更新する。
             var channel = channels[i];
             bool isNewKeyOn = channel.IsKeyOn && (!_wasKeyOn[i] ||
-                (channel.KeyGeneration > 0 ? channel.KeyGeneration != _lastKeyGen[i] : (channel.NoteNumber.HasValue && channel.NoteNumber != _heldNote[i])));
-            if (isNewKeyOn || (channel.IsKeyOn && !_heldNote[i].HasValue))
+                (channel.KeyGeneration > 0 ? channel.KeyGeneration != _lastKeyGen[i] : (channel.NoteNumber.HasValue && channel.NoteNumber != _lastNote[i])));
+            if (channel.IsKeyOn)
             {
                 _heldNote[i] = channel.NoteNumber;
             }
@@ -1092,11 +1143,11 @@ public sealed class MusicKeyboardRowsDisplay : FrameworkElement
         _channels = channels.Take(MaxTrackedChannels).ToArray();
         for (int i = 0; i < _channels.Length; i++)
         {
-            // 新しいキーオンなら、押した音を記録し直す。
+            // キーオンを維持した音符移動も光る鍵へ反映する。
             var ch = _channels[i];
             bool isNewKeyOn = ch.IsKeyOn && (!_wasKeyOn[i] ||
-                (ch.KeyGeneration > 0 ? ch.KeyGeneration != _lastKeyGen[i] : (ch.NoteNumber.HasValue && ch.NoteNumber != _heldNote[i])));
-            if (isNewKeyOn || (ch.IsKeyOn && !_heldNote[i].HasValue))
+                (ch.KeyGeneration > 0 ? ch.KeyGeneration != _lastKeyGen[i] : (ch.NoteNumber.HasValue && ch.NoteNumber != _lastNote[i])));
+            if (ch.IsKeyOn)
             {
                 _heldNote[i] = ch.NoteNumber;
             }

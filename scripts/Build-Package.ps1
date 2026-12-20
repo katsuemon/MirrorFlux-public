@@ -5,6 +5,10 @@ param(
     [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
+# Prefer the SDK in DOTNET_ROOT unless a command was passed explicitly.
+if (-not $PSBoundParameters.ContainsKey('DotnetCommand') -and $env:DOTNET_ROOT -and (Test-Path -LiteralPath (Join-Path $env:DOTNET_ROOT 'dotnet.exe'))) {
+    $DotnetCommand = Join-Path $env:DOTNET_ROOT 'dotnet.exe'
+}
 $ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
 $dist = Join-Path $ProjectRoot 'publish'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
@@ -65,6 +69,18 @@ try {
     Copy-Item -LiteralPath (Join-Path $ProjectRoot 'licenses') -Destination (Join-Path $portable 'licenses') -Recurse
     # release-status.json tracks the release audit, not a license notice; keep it in the repository only.
     Remove-Item -LiteralPath (Join-Path $portable 'licenses/release-status.json') -Force
+    # Per-component notices of the embedded native parts (Assets/<name>/*.txt, *.json) travel as licenses/assets/<name>/,
+    # so the portable ZIP alone carries every notice and no separate notice ZIP is needed.
+    $assetsRoot = Join-Path $ProjectRoot 'Assets'
+    if (Test-Path -LiteralPath $assetsRoot) {
+        foreach ($assetDir in Get-ChildItem -LiteralPath $assetsRoot -Directory | Sort-Object Name) {
+            $assetNotices = @(Get-ChildItem -LiteralPath $assetDir.FullName -File | Where-Object { $_.Extension -in '.txt', '.json' })
+            if ($assetNotices.Count -eq 0) { continue }
+            $assetTarget = Join-Path $portable ('licenses/assets/' + $assetDir.Name)
+            New-Item -ItemType Directory -Path $assetTarget -Force | Out-Null
+            $assetNotices | Copy-Item -Destination $assetTarget
+        }
+    }
     # Windows PowerShell's Compress-Archive writes '\' in nested entry names; write entries with '/' explicitly.
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $portableFiles = @('mf.exe', 'mf.ini', 'README.txt', 'EXTERNAL-DATA.txt', 'LICENSE.txt', 'COPYRIGHT.txt', 'THIRD_PARTY_NOTICES.md' | ForEach-Object { Get-Item -LiteralPath (Join-Path $portable $_) }) +

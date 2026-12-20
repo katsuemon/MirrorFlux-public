@@ -54,9 +54,10 @@ internal static class MusicDpiRendering
                     rows.SetChannels(new MusicChannelSnapshot[0]);
                     if (rows.FirstChannel != 0) throw new Exception("Keyboard scroll was not clamped after track change");
                     if (new MusicChannelSnapshot { Kind = MusicChannelKind.Adpcm }.KindLabel != "ADPCM") throw new Exception("ADPCM label missing");
-                    var viewer = new MusicPlayerControl();
+                    var viewer = new MusicPlayerControl(MirrorFlux.Services.Music.MusicPlaybackService.Instance, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
                     var frame = new MusicPlaybackSnapshot
                     {
+                        IsPlaying = true,
                         Channels = Enumerable.Range(0, 40).Select(i => new MusicChannelSnapshot
                         {
                             Id = i.ToString(), ChipName = "TEST", Kind = MusicChannelKind.Fm,

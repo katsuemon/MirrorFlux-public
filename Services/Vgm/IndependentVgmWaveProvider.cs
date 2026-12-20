@@ -205,7 +205,8 @@ public sealed class IndependentVgmWaveProvider : IVgmWaveProvider
                 foreach (var device in _program.Devices)
                 {
                     var chip = _chips[(device.Type, device.Instance)]; chip.Render(_chipAudio, frames);
-                    double gain = device.Type is 1 or 2 or 3 or >= 6 and <= 13 ? 1 : device.Volume;
+                    // Match native PCM scales to the calibrated YM2151 output.
+                    double gain = device.Type is 1 or 2 or 3 or >= 6 and <= 13 ? 1 : device.Volume * (device.Type switch { 4 => 3.0, 24 => 2.0, 28 => 4.0 / 3.0, _ => 1.0 });
                     for (int i = 0; i < frames * 2; i++) _accumulator[i] += (long)(_chipAudio[i] * gain);
                 }
                 // 幅の広い整数で足し合わせてから最後に飽和させる。VGM全体の音量補正は1回だけ掛ける。
@@ -392,7 +393,7 @@ public sealed class IndependentVgmWaveProvider : IVgmWaveProvider
             snapshot.CurrentTime = TimeSpan.FromSeconds(_frames / 44100.0);
             snapshot.LoopCount = _loops;
             var routes = _program.Devices.Select(d => (d.Type, _hardware?.HardwareName(d.Type, d.Instance))).ToArray();
-            snapshot.FmCoreName = FmCoreName(routes);
+            snapshot.SoundCoreName = SoundCoreName(routes);
             snapshot.ExtDeviceName = ExtDeviceName(routes.Select(r => r.Item2));
             // チャンネル情報がない音源チップは、まとめて1個のMIXチャンネルとして出す。
             foreach (var device in _program.Devices)
@@ -413,17 +414,17 @@ public sealed class IndependentVgmWaveProvider : IVgmWaveProvider
         }
     }
     /// <summary>
-    /// FM CORE欄の表示。ソフトで鳴らしているヤマハのFM音源チップだけを対象に、実装名を重複なく並べる。
-    /// ymfmの11種はymfm、YMF271はmf_chips。実機へ出力している音源チップと、PSG・PCMなどFM以外の音源チップは含めない。
-    /// 該当がなければ「—」。実機はEXT DEVICE欄（ExtDeviceName）に出す。
+    /// SOUND CORE欄の表示。ソフトで鳴らしている音源チップすべて（FM・PSG・PCMなど）の実装名を重複なく並べる。
+    /// ヤマハのFM音源11種はymfm、それ以外（YMF271、PSG、PCMなど）はmf_chips。ymfm を先に出す。
+    /// 実機へ出力している音源チップは含めない。該当がなければ「—」。実機はEXT DEVICE欄（ExtDeviceName）に出す。
     /// </summary>
-    internal static string FmCoreName(IEnumerable<(int Type, string? Hardware)> devices)
+    internal static string SoundCoreName(IEnumerable<(int Type, string? Hardware)> devices)
     {
-        var names = devices
-            .Where(d => d.Hardware == null && d.Type is 1 or 2 or 3 or >= 6 and <= 14)
-            .Select(d => d.Type == 14 ? "mf_chips" : "ymfm")
-            .Distinct(StringComparer.Ordinal).ToArray();
-        return names.Length == 0 ? "—" : string.Join(" + ", names);
+        var software = devices.Where(d => d.Hardware == null && d.Type >= 0).ToArray();
+        var names = new List<string>();
+        if (software.Any(d => VgmChip.UsesYmfm(d.Type))) names.Add("ymfm");
+        if (software.Any(d => !VgmChip.UsesYmfm(d.Type))) names.Add("mf_chips");
+        return names.Count == 0 ? "—" : string.Join(" + ", names);
     }
 
     /// <summary>

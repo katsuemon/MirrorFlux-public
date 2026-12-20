@@ -538,25 +538,26 @@ public sealed class MusicTransportDisplay : FrameworkElement
     /// </summary>
     private readonly record struct ItemLayout(ControlElement Element, double X, double Width, double HitLeft, double HitRight);
 
+    /// <summary>操作の行の配置を求める。PLAY、STOP、PAUSE、REW、FF の順。</summary>
+    private static ItemLayout[] GetRow1Layout(double startX, double endX) => LayoutRow(startX, endX,
+        [41.52, 41.06, 46.76, 34.74, 26.72],
+        [ControlElement.Play, ControlElement.Stop, ControlElement.Pause, ControlElement.Rewind, ControlElement.FastForward], 10.0);
+
+    /// <summary>モードの行の配置を求める。PLAYALL、REPEAT、SHUFFLE、LOOP の順。</summary>
+    private static ItemLayout[] GetRow2Layout(double startX, double endX) => LayoutRow(startX, endX,
+        [65.24, 56.90, 64.56, 58.00],
+        [ControlElement.PlayAll, ControlElement.Repeat, ControlElement.Shuffle, ControlElement.Loop], 12.0);
+
     /// <summary>
-    /// 操作の行の配置を求める。両端をそろえ、残りの幅を部品の間に均等に割り振る。反応範囲は隣との中間で区切る。
+    /// 1行の部品の配置を求める。両端をそろえ、残りの幅を部品の間に均等に割り振る（幅が足りないときは fallbackGap の固定間隔）。
+    /// 最後の部品だけ右端にそろえ、反応範囲は隣との中間で区切る。widths はアイコンと文字を含めた見た目の幅。
     /// </summary>
-    private static ItemLayout[] GetRow1Layout(double startX, double endX)
+    private static ItemLayout[] LayoutRow(double startX, double endX, double[] widths, ControlElement[] elements, double fallbackGap)
     {
-        // アイコンと文字を含めた見た目の幅。PLAY、STOP、PAUSE、REW、FF の順。
-        double[] widths = { 41.52, 41.06, 46.76, 34.74, 26.72 };
-        ControlElement[] elements = { ControlElement.Play, ControlElement.Stop, ControlElement.Pause, ControlElement.Rewind, ControlElement.FastForward };
-
-        // 部品の間隔を求める。幅が足りないときは固定の間隔にする。
-        double totalW = 0;
-        foreach (var w in widths) totalW += w;
-
+        double totalW = widths.Sum();
         double span = Math.Max(0, endX - startX);
-        double gap = (widths.Length > 1 && span > totalW)
-            ? (span - totalW) / (widths.Length - 1)
-            : 10.0;
+        double gap = (widths.Length > 1 && span > totalW) ? (span - totalW) / (widths.Length - 1) : fallbackGap;
 
-        // 左から並べ、最後の部品だけ右端にそろえる。
         var items = new ItemLayout[widths.Length];
         double currentX = startX;
         for (int i = 0; i < widths.Length; i++)
@@ -572,42 +573,6 @@ public sealed class MusicTransportDisplay : FrameworkElement
         }
         return items;
     }
-
-    /// <summary>
-    /// モードの行の配置を求める。並べ方は操作の行と同じ。
-    /// </summary>
-    private static ItemLayout[] GetRow2Layout(double startX, double endX)
-    {
-        // アイコンと文字を含めた見た目の幅。PLAYALL、REPEAT、SHUFFLE、LOOP の順。
-        double[] widths = { 65.24, 56.90, 64.56, 58.00 };
-        ControlElement[] elements = { ControlElement.PlayAll, ControlElement.Repeat, ControlElement.Shuffle, ControlElement.Loop };
-
-        // 部品の間隔を求める。幅が足りないときは固定の間隔にする。
-        double totalW = 0;
-        foreach (var w in widths) totalW += w;
-
-        double span = Math.Max(0, endX - startX);
-        double gap = (widths.Length > 1 && span > totalW)
-            ? (span - totalW) / (widths.Length - 1)
-            : 12.0;
-
-        // 左から並べ、最後の部品だけ右端にそろえる。
-        var items = new ItemLayout[widths.Length];
-        double currentX = startX;
-        for (int i = 0; i < widths.Length; i++)
-        {
-            if (i == widths.Length - 1)
-            {
-                currentX = endX - widths[i];
-            }
-            double hitLeft = i == 0 ? startX : (items[i - 1].X + widths[i - 1] + currentX) / 2.0;
-            double hitRight = i == widths.Length - 1 ? endX : currentX + widths[i] + gap / 2.0;
-            items[i] = new ItemLayout(elements[i], currentX, widths[i], hitLeft, hitRight);
-            currentX += widths[i] + gap;
-        }
-        return items;
-    }
-
     /// <summary>
     /// 操作の行を描く。現在の再生状態に当たる部品を明るくし、シークできない曲では REW と FF を無効色にする。
     /// </summary>

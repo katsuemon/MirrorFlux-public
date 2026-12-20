@@ -12,7 +12,7 @@
         <TextBlock Text="ファイル・フォルダー名を入力してください:" Margin="0,0,0,8"/>
         <TextBox x:Name="SearchBox" Style="{StaticResource RetroDialogTextBoxStyle}"
                  TextChanged="SearchBox_TextChanged" Height="27"/>
-        <TextBlock x:Name="ResultText" Foreground="{DynamicResource MutedText}"
+        <TextBlock x:Name="ResultText" Foreground="{DynamicResource DialogLabelText}"
                    Margin="0,8,0,8" TextTrimming="CharacterEllipsis"/>
         <controls:RetroDialogKeyHelp Text="[入力] 一覧を絞り込み  [Enter] 決定  [Esc] 元に戻す"/>
       </StackPanel>

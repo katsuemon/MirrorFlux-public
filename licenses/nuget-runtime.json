@@ -60,46 +60,6 @@
       ]
     },
     {
-      "package": "Magick.NET-Q8-x64/14.17.2",
-      "selectedForRuntime": true,
-      "assets": {
-        "runtime": [
-          "lib/net8.0/Magick.NET-Q8-x64.dll"
-        ],
-        "native": [],
-        "runtimeTargets": []
-      },
-      "declaredLicense": "Apache-2.0",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dlemstra/Magick.NET",
-        "branch": "main",
-        "commit": "aa58615154d7895c800fe756c695a55e4ee5d4ee"
-      },
-      "noticeFiles": [
-        "Notice.txt"
-      ]
-    },
-    {
-      "package": "Magick.NET.Core/14.17.2",
-      "selectedForRuntime": true,
-      "assets": {
-        "runtime": [
-          "lib/net8.0/Magick.NET.Core.dll"
-        ],
-        "native": [],
-        "runtimeTargets": []
-      },
-      "declaredLicense": "Apache-2.0",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dlemstra/Magick.NET",
-        "branch": "main",
-        "commit": "aa58615154d7895c800fe756c695a55e4ee5d4ee"
-      },
-      "noticeFiles": []
-    },
-    {
       "package": "Markdig/1.5.0",
       "selectedForRuntime": true,
       "assets": {
@@ -116,6 +76,44 @@
         "commit": "9900e46eacd9e17ba32f1b441a349bcab61777af"
       },
       "noticeFiles": []
+    },
+    {
+      "package": "Microsoft.Data.Sqlite/11.0.1",
+      "selectedForRuntime": false,
+      "assets": {
+        "runtime": [],
+        "native": [],
+        "runtimeTargets": []
+      },
+      "declaredLicense": "MIT",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "d203efbcc95e6e682202de9bfe890a1bfd20a3f9"
+      },
+      "noticeFiles": [
+        "LICENSE.txt"
+      ]
+    },
+    {
+      "package": "Microsoft.Data.Sqlite.Core/11.0.1",
+      "selectedForRuntime": true,
+      "assets": {
+        "runtime": [
+          "lib/net10.0/Microsoft.Data.Sqlite.dll"
+        ],
+        "native": [],
+        "runtimeTargets": []
+      },
+      "declaredLicense": "MIT",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "d203efbcc95e6e682202de9bfe890a1bfd20a3f9"
+      },
+      "noticeFiles": [
+        "LICENSE.txt"
+      ]
     },
     {
       "package": "Microsoft.Extensions.ObjectPool/8.0.10",
@@ -580,6 +578,99 @@
       "noticeFiles": []
     },
     {
+      "package": "SQLite/3.53.4",
+      "selectedForRuntime": true,
+      "assets": {
+        "runtime": [],
+        "native": [
+          "runtimes/win-x64/native/e_sqlite3.dll"
+        ],
+        "runtimeTargets": []
+      },
+      "declaredLicense": "Public domain",
+      "repository": {},
+      "noticeFiles": [
+        "LICENSE.txt"
+      ]
+    },
+    {
+      "package": "SQLitePCLRaw.bundle_e_sqlite3/3.0.5",
+      "selectedForRuntime": false,
+      "assets": {
+        "runtime": [],
+        "native": [],
+        "runtimeTargets": []
+      },
+      "declaredLicense": "Apache-2.0",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/ericsink/SQLitePCL.raw"
+      },
+      "noticeFiles": [
+        "LICENSE.txt"
+      ]
+    },
+    {
+      "package": "SQLitePCLRaw.config.e_sqlite3/3.0.5",
+      "selectedForRuntime": true,
+      "assets": {
+        "runtime": [
+          "lib/net8.0/SQLitePCLRaw.batteries_v2.dll"
+        ],
+        "native": [],
+        "runtimeTargets": []
+      },
+      "declaredLicense": "Apache-2.0",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/ericsink/SQLitePCL.raw",
+        "commit": "96043b8cff323f21919df86a431c136655d81b4a"
+      },
+      "noticeFiles": [
+        "LICENSE.txt"
+      ]
+    },
+    {
+      "package": "SQLitePCLRaw.core/3.0.5",
+      "selectedForRuntime": true,
+      "assets": {
+        "runtime": [
+          "lib/net8.0/SQLitePCLRaw.core.dll"
+        ],
+        "native": [],
+        "runtimeTargets": []
+      },
+      "declaredLicense": "Apache-2.0",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/ericsink/SQLitePCL.raw",
+        "commit": "ed046114d5a30534e13294d94d78eb73de896ad4"
+      },
+      "noticeFiles": [
+        "LICENSE.txt"
+      ]
+    },
+    {
+      "package": "SQLitePCLRaw.provider.e_sqlite3/3.0.5",
+      "selectedForRuntime": true,
+      "assets": {
+        "runtime": [
+          "lib/net8.0-windows7.0/SQLitePCLRaw.provider.e_sqlite3.dll"
+        ],
+        "native": [],
+        "runtimeTargets": []
+      },
+      "declaredLicense": "Apache-2.0",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/ericsink/SQLitePCL.raw",
+        "commit": "ed046114d5a30534e13294d94d78eb73de896ad4"
+      },
+      "noticeFiles": [
+        "LICENSE.txt"
+      ]
+    },
+    {
       "package": "System.ComponentModel.Composition/10.0.13",
       "selectedForRuntime": true,
       "assets": {
@@ -992,14 +1083,15 @@
       "path": "third_party/SharpCompress",
       "modifications": "MODIFICATIONS.json",
       "rarImplementationRemoved": true
+    },
+    {
+      "name": "Iris ImageLoading / LayerRendering",
+      "path": "third_party/Iris",
+      "origin": "https://github.com/katsuemon/Iris commit 5aeca58 (same author as MirrorFlux); XpmColors.txt regenerated from X.Org rgb 1.1.1",
+      "modifications": "HEVC removed, Windows codecs for HEVC/AV1, HEIF crop bounds check, release project settings, XPM colors, EPUB reading order in Services/EpubBook.cs",
+      "license": "GPL-3.0-or-later (distributed as part of MirrorFlux)"
     }
   ],
-  "nativeOverrides": [
-    {
-      "package": "Magick.NET-Q8-x64/14.17.2",
-      "originalNativeAssetsExcluded": true,
-      "replacement": "Assets/Image/Magick.Native-Q8-x64.dll",
-      "profile": "no-avc-hevc"
-    }
-  ]
+  "nativeOverrides": [],
+  "nativeAssets": []
 }

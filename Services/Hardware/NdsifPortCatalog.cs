@@ -171,11 +171,12 @@ internal static class NdsifPortCatalog
         for (int attempt = 0; ; attempt++)
         {
             var port = new SerialPort(portName, 1500000, Parity.None, 8, StopBits.One)
-            { ReadTimeout = readTimeout, WriteTimeout = 500, ReadBufferSize = 65536, WriteBufferSize = 65536 };
+            { ReadTimeout = readTimeout, WriteTimeout = 500, ReadBufferSize = 65536, WriteBufferSize = 65536,
+              Handshake = Handshake.None, DtrEnable = true, RtsEnable = false };
             try
             {
-                // 開いてDTRを立て、少し待ってから送受信バッファを空にする。
-                port.Open(); port.DtrEnable = true; port.RtsEnable = false;
+                // DTR/RTSはOpen前に設定し、接続直後の追加の制御線遷移を避ける。
+                port.Open();
                 Thread.Sleep(50); port.DiscardInBuffer(); port.DiscardOutBuffer();
                 return port;
             }

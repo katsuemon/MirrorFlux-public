@@ -25,8 +25,8 @@ public static class IllustratorImageDecoder
     public static async Task<Preview> DecodeAsync(string filePath, int artboardIndex = 0,
         CancellationToken cancellationToken = default)
     {
-        // 先頭に PDF の印がなければ表示しない。PostScript や Illustrator 独自形式のデータを ImageMagick に回さないのは、
-        // 外部の Ghostscript が要るうえ、新しい独自形式の AI は読めないため。
+        // 先頭に PDF の印がなければ表示しない。PostScript や Illustrator 独自形式のデータは読めない
+        // （PostScript の描画には外部の Ghostscript が要り、新しい独自形式の AI は仕様が公開されていない）。
         using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
             4096, FileOptions.Asynchronous))
         {

@@ -21,7 +21,6 @@ internal sealed class MdxHardwareSession : IDisposable
     /// </summary>
     internal bool SendsPcm { get; }
     internal bool IsActive => _link.IsConnected;
-    internal string BoardName => _link.Name;
 
     private MdxHardwareSession(NdsifRegisterLink link, bool sendsPcm) { _link = link; SendsPcm = sendsPcm; }
 

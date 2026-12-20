@@ -19,7 +19,7 @@ Extract source.zip and run Build.ps1 -Compiler <clang++.exe>.
 Optional -OutputDirectory chooses a destination; standalone default is ./build.
 The source and script also live in native/ymfm in the application repository.
 LLVM/MinGW runtime notices are provided alongside the ymfm license.
-SHA-256 mf_ymfm.dll: 56ec19bf6d6c4cbe49251554b0d4acc3a76f7a95f8e9cfd7db03b7d4ca383e10
+SHA-256 mf_ymfm.dll: 80c00c1c8f505de3ea439b554b798aa5886d35d506192a714cdaf2e8b3927f96
 
 The application extracts all these assets to a content-addressed temp directory.
 A compatible mf_ymfm.dll beside the original mf.exe takes precedence.

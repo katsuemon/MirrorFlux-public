@@ -4,7 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using ImageMagick;
+using Iris.Imaging;
 using MirrorFlux.Services;
 
 internal static class WindowsImageCodecRegression
@@ -43,20 +43,21 @@ internal static class WindowsImageCodecRegression
 
     internal static void Audit(string path, string reportPath) => OnSta(() =>
     {
-        bool nativeRejected = false; string nativeError = "";
-        try { using var image = new MagickImage(path); }
-        catch (MagickException ex) { nativeRejected = true; nativeError = ex.Message; }
-        bool windowsSucceeded; string windowsError = ""; int width = 0, height = 0;
-        try { var image = ImageFileDecoder.Decode(path); windowsSucceeded = true; width = image.PixelWidth; height = image.PixelHeight; }
-        catch (NotSupportedException ex) { windowsSucceeded = false; windowsError = ex.Message; }
-        File.WriteAllText(reportPath, JsonSerializer.Serialize(new { nativeRejected, nativeError, windowsSucceeded, windowsError, width, height },
-            new JsonSerializerOptions { WriteIndented = true }));
-        if (!nativeRejected) throw new Exception("The bundled native DLL must not decode the HEVC fixture.");
-        Console.WriteLine(windowsSucceeded ? "HEIC decoded through Windows codec." : "HEIC reports the Windows codec requirement on this host.");
+        BitmapSource? windows = null;
+        try { using var stream = File.OpenRead(path); windows = ImageDecoder.FromStream(stream); }
+        catch (Exception ex) when (ex is NotSupportedException or FileFormatException or System.Runtime.InteropServices.COMException or InvalidDataException or EndOfStreamException) { }
+        BitmapSource? actual = null;
+        try { actual = ImageFileDecoder.Decode(path); }
+        catch (NotSupportedException ex) when (windows == null && ex.Message == ImageFileDecoder.WindowsCodecMessage) { }
+        if (windows?.PixelWidth != actual?.PixelWidth || windows?.PixelHeight != actual?.PixelHeight)
+            throw new Exception("HEVC result differs from the Windows codec.");
+        File.WriteAllText(reportPath, JsonSerializer.Serialize(new { windowsSucceeded = windows != null,
+            width = actual?.PixelWidth, height = actual?.PixelHeight, matchesWindows = true }));
+        Console.WriteLine(windows != null ? "HEIC decoded by Windows." : "Windows codec unavailable; MF showed the codec requirement.");
     });
 
     private static bool NativeImageLoaded() => Process.GetCurrentProcess().Modules.Cast<ProcessModule>()
-        .Any(m => string.Equals(m.ModuleName, "Magick.Native-Q8-x64.dll", StringComparison.OrdinalIgnoreCase));
+        .Any(m => string.Equals(m.ModuleName, "FreeImage.dll", StringComparison.OrdinalIgnoreCase));
 
     private static void OnSta(Action action)
     {

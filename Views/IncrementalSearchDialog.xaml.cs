@@ -1,4 +1,3 @@
-using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,7 +13,6 @@ public partial class IncrementalSearchDialog : RetroDialogWindow
 {
     private readonly string _initial;
     private readonly Func<string, (int Count, string? FirstName)> _search;
-    public string Query => SearchBox.Text;
 
     /// <summary>
     /// 初期文字列と、絞り込みを実行して件数と先頭の名前を返す処理を受け取る。

@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using MirrorFlux.Input;
 
 namespace MirrorFlux.Controls;
 
@@ -239,58 +238,4 @@ internal static class ViewerVisuals
         grid.Background = (Brush)resourceOwner.FindResource(resource);
         return next;
     }
-}
-
-/// <summary>画像ビューアと PDF ビューアの固定キーに対応する操作。</summary>
-internal enum ViewerKeyAction
-{
-    None, Close, Previous, Next, First, Last,
-    ZoomIn, ZoomOut, PanUp, PanDown, PanLeft, PanRight,
-    FitWindow, FitWidth, ActualSize, FlipHorizontal, RotateRight, CycleBackground
-}
-
-/// <summary>画像ビューアと PDF ビューアのキーを操作に変換する。</summary>
-internal static class ViewerInput
-{
-    public static Key Normalize(KeyEventArgs e) => e.NormalizedKey();
-
-    /// <summary>
-    /// キーと修飾キーを操作に変換する。Shift+矢印は表示位置の移動、矢印だけなら前後のページや画像へ移る。
-    /// 幅合わせと左右反転は、そのビューアが対応しているときだけ有効にする。
-    /// </summary>
-    public static ViewerKeyAction Map(Key key, ModifierKeys modifiers, bool hasWidthFit, bool hasFlip)
-    {
-        bool shift = (modifiers & ModifierKeys.Shift) != 0;
-        return key switch
-        {
-            Key.Return or Key.Enter or Key.Escape or Key.Q or Key.V => ViewerKeyAction.Close,
-            Key.PageUp or Key.OemPlus or Key.Add => ViewerKeyAction.ZoomIn,
-            Key.PageDown or Key.OemMinus or Key.Subtract => ViewerKeyAction.ZoomOut,
-            Key.Up => shift ? ViewerKeyAction.PanDown : ViewerKeyAction.Previous,
-            Key.Down => shift ? ViewerKeyAction.PanUp : ViewerKeyAction.Next,
-            Key.Left => shift ? ViewerKeyAction.PanRight : ViewerKeyAction.Previous,
-            Key.Right => shift ? ViewerKeyAction.PanLeft : ViewerKeyAction.Next,
-            Key.Back or Key.P => ViewerKeyAction.Previous,
-            Key.Space or Key.N => ViewerKeyAction.Next,
-            Key.Home => ViewerKeyAction.First,
-            Key.End => ViewerKeyAction.Last,
-            Key.D0 or Key.NumPad0 => ViewerKeyAction.FitWindow,
-            Key.D1 or Key.NumPad1 => ViewerKeyAction.ActualSize,
-            Key.W when hasWidthFit => ViewerKeyAction.FitWidth,
-            Key.H when hasFlip => ViewerKeyAction.FlipHorizontal,
-            Key.R when modifiers == ModifierKeys.None => ViewerKeyAction.RotateRight,
-            Key.B => ViewerKeyAction.CycleBackground,
-            _ => ViewerKeyAction.None
-        };
-    }
-
-    /// <summary>表示位置移動の操作に対応する移動量（64単位）を返す。</summary>
-    public static Point PanDelta(ViewerKeyAction action) => action switch
-    {
-        ViewerKeyAction.PanUp => new Point(0, -64),
-        ViewerKeyAction.PanDown => new Point(0, 64),
-        ViewerKeyAction.PanLeft => new Point(-64, 0),
-        ViewerKeyAction.PanRight => new Point(64, 0),
-        _ => new Point(0, 0)
-    };
 }

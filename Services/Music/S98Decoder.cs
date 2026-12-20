@@ -124,25 +124,8 @@ public static class S98Decoder
         // 初期のデータには FD の印なしでコマンドの切れ目で終わるものがあるので、終端は常に書く。
         output.WriteByte(0x66);
         // タグを読む。版数3は「[S98]」に続く key=value の行で、UTF-8（BOM付き）か Shift_JIS。それより前はタイトルだけ。
-        string title = fallbackTitle, artist = "", game = "", system = "";
-        if (tag > 0 && tag < data.Length)
-        {
-            int end = Array.IndexOf(data, (byte)0, (int)tag); if (end < 0) end = data.Length;
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            byte[] text = data.AsSpan((int)tag, end - (int)tag).ToArray();
-            string tags;
-            int start = version >= 3 && text.AsSpan().StartsWith("[S98]"u8) ? 5 : 0;
-            if (text.AsSpan(start).StartsWith(new byte[] { 0xef, 0xbb, 0xbf })) tags = Encoding.UTF8.GetString(text, start + 3, text.Length - start - 3);
-            else tags = Encoding.GetEncoding(932).GetString(text, start, text.Length - start);
-            if (version < 3) title = tags;
-            else foreach (string line in tags.Split('\n'))
-            {
-                int equal = line.IndexOf('='); if (equal < 0) continue;
-                string value = line[(equal + 1)..].TrimEnd('\r');
-                switch (line[..equal].Trim().ToLowerInvariant())
-                { case "title": title = value; break; case "artist": artist = value; break; case "game": game = value; break; case "system": system = value; break; }
-            }
-        }
+        var (title, artist, game, system) = ReadTags(
+            tag > 0 && tag < data.Length ? data.AsSpan((int)tag) : [], version, fallbackTitle);
         // GD3 タグ、全体の長さ、サンプル数、ループ情報をヘッダーに書いて仕上げる。
         Put(0x14, (uint)output.Position - 0x14);
         byte[] gd3 = Encoding.Unicode.GetBytes(string.Join('\0', new[] { title, "", game, "", system, "", artist, "", "", "", "" }) + '\0');
@@ -151,4 +134,59 @@ public static class S98Decoder
         if (loopPosition != 0 && samples > loopSample) { Put(0x1c, (uint)loopPosition - 0x1c); Put(0x20, (uint)(samples - loopSample)); }
         byte[] result = output.ToArray(); header.CopyTo(result, 0); return result;
     }
+    /// <summary>選曲一覧用にヘッダーとタグだけを読む。アーカイブの非シークストリームにも対応する。</summary>
+    public static string ReadTitle(Stream input)
+    {
+        try
+        {
+            byte[] header = new byte[32]; input.ReadExactly(header);
+            if (!header.AsSpan(0, 3).SequenceEqual("S98"u8) || header[3] is < (byte)'0' or > (byte)'3') return "";
+            uint offset = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(16));
+            if (offset < 32 || offset > 128 * 1024 * 1024) return "";
+            if (input.CanSeek) input.Seek(offset - 32, SeekOrigin.Current);
+            else
+            {
+                byte[] skip = new byte[8192]; long remaining = offset - 32;
+                while (remaining > 0)
+                {
+                    int count = input.Read(skip, 0, (int)Math.Min(skip.Length, remaining));
+                    if (count == 0) return "";
+                    remaining -= count;
+                }
+            }
+            using var tag = new MemoryStream();
+            byte[] buffer = new byte[4096];
+            while (tag.Length < 1024 * 1024)
+            {
+                int count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, 1024 * 1024 - tag.Length));
+                if (count == 0) break;
+                int end = Array.IndexOf(buffer, (byte)0, 0, count);
+                tag.Write(buffer, 0, end >= 0 ? end : count);
+                if (end >= 0) break;
+            }
+            return ReadTags(tag.ToArray(), header[3] - '0', "").Title.Trim();
+        }
+        catch (IOException) { return ""; }
+    }
+
+    private static (string Title, string Artist, string Game, string System) ReadTags(ReadOnlySpan<byte> text, int version, string fallbackTitle)
+    {
+        int end = text.IndexOf((byte)0); if (end >= 0) text = text[..end];
+        string title = fallbackTitle, artist = "", game = "", system = "";
+        if (text.IsEmpty) return (title, artist, game, system);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if (version >= 3 && text.StartsWith("[S98]"u8)) text = text[5..];
+        string tags = text.StartsWith(new byte[] { 0xef, 0xbb, 0xbf })
+            ? Encoding.UTF8.GetString(text[3..]) : Encoding.GetEncoding(932).GetString(text);
+        if (version < 3) title = tags;
+        else foreach (string line in tags.Split('\n'))
+        {
+            int equal = line.IndexOf('='); if (equal < 0) continue;
+            string value = line[(equal + 1)..].TrimEnd('\r');
+            switch (line[..equal].Trim().ToLowerInvariant())
+            { case "title": title = value; break; case "artist": artist = value; break; case "game": game = value; break; case "system": system = value; break; }
+        }
+        return (title, artist, game, system);
+    }
+
 }

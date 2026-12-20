@@ -3,6 +3,43 @@ using System.IO.Compression;
 using MirrorFlux.Models;
 using MirrorFlux.Services;
 
+if (args.Length == 2 && args[0] == "--volume-audit")
+{
+    VolumeAudit.Run(args[1]);
+    return;
+}
+
+if (args.Length is 3 or 4 && args[0] == "--pdf-render")
+{
+    await PdfRenderRegression.ProbeAsync(args[1], args[2], args.Length == 4 ? int.Parse(args[3]) : 3);
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--ym2203-volume")
+{
+    OpmMixRegression.VerifyYm2203Volume();
+    return;
+}
+
+if (args.Length == 4 && args[0] == "--opm-mix")
+{
+    OpmMixRegression.Audit(args[1], args[2], args[3]);
+    return;
+}
+
+if (args.Length is >= 1 and <= 3 && args[0] == "--sega-volume")
+{
+    SegaPcmVolumeRegression.Run(args.Length >= 2 ? args[1] : null, args.Length == 3 ? args[2] : null);
+    return;
+}
+
+if (args.Length is 1 or 2 && args[0] == "--key-follow")
+{
+    KeyboardNoteFollowRegression.Run(args.Length == 2 ? args[1] : null);
+    return;
+}
+
+
 
 if (args.Length >= 2 && args[0] == "--external-args-probe")
 {
@@ -126,7 +163,8 @@ if (args.Length is 1 or 2 && args[0] == "--charset")
 }
 
 if (args.Length == 3 && args[0] == "--heic-codec-probe") { WindowsImageCodecRegression.Audit(args[1], args[2]); return; }
-if (args.Length == 2 && args[0] == "--image-native-probe") { ImageNativeRoundtripRegression.Run(args[1]); return; }
+if (args.Length == 2 && args[0] == "--image-native-probe") { ImageLoadingRegression.Probe(args[1]); return; }
+if (args.Length is 2 or 3 && args[0] == "--image-decode") { ImageLoadingRegression.DecodeFiles(args[1], args.Length == 3 ? args[2] : null); return; }
 if (args.Length == 2 && args[0] == "--rar-compare") { RarRegression.Compare(args[1]); return; }
 if (args.Length == 1 && args[0] == "--rar")
 {
@@ -183,9 +221,7 @@ if (args.Length == 2 && args[0] == "--archive-doc-audit")
 
 if (args.Length == 1 && args[0] == "--image-library-info")
 {
-    Console.WriteLine(ImageMagick.MagickNET.Version);
-    Console.WriteLine(ImageMagick.MagickNET.Delegates);
-    Console.WriteLine(ImageMagick.MagickNET.Features);
+    Console.WriteLine("Iris ImageLoading (managed)");
     return;
 }
 
@@ -306,6 +342,7 @@ if (args.Length is 2 or 3 && args[0] == "--mdx-audit")
     catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
     return;
 }
+if (args.Length == 2 && args[0] == "--disk-images") { DiskImageRegression.Audit(args[1]); return; }
 if (args.Length == 2 && args[0] == "--archive-encoding")
 {
     try { await ArchiveEncodingRegression.Audit(args[1]); }
@@ -388,6 +425,13 @@ if (args.Contains("--operation-render"))
     return;
 }
 
+if (args.Contains("--main-pane-render"))
+{
+    try { MainWindowPaneRendering.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.Contains("--header-render"))
 {
     try { HeaderRendering.Run(); }
@@ -406,6 +450,32 @@ if (args.Contains("--hardware-stop"))
     return;
 }
 
+if (args.Contains("--viewer-key-bindings"))
+{
+    // テキスト・画像・PDF・動画ビューアのキー割り当てと共通の命令だけを確かめる。
+    int count = 0;
+    void CheckBinding(bool ok, string name) { if (!ok) throw new Exception(name); count++; Console.WriteLine("PASS " + name); }
+    TextKeyBindingRegression.Run(CheckBinding);
+    Console.WriteLine($"Passed {count} viewer key binding checks.");
+    return;
+}
+
+if (args.Contains("--markdown-map"))
+{
+    MarkdownMinimapRegression.Run((ok, name) => { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); });
+    return;
+}
+
+if (args.Contains("--text-keys"))
+{
+    int count = 0;
+    void CheckText(bool ok, string name) { if (!ok) throw new Exception(name); count++; Console.WriteLine("PASS " + name); }
+    TextViewerFeaturesRegression.Run(CheckText);
+    TextKeyBindingRegression.Run(CheckText);
+    Console.WriteLine($"Passed {count} text key checks.");
+    return;
+}
+
 if (args.Contains("--pane-navigation"))
 {
     await PaneNavigationRegression.Run();
@@ -419,6 +489,27 @@ if (args.Contains("--window-resume"))
     StartupWindowPlacementRegression.Run(CheckWindow);
     SuspendPlaybackRegression.Run(CheckWindow);
     Console.WriteLine($"Passed {checks} window and resume checks.");
+    return;
+}
+
+if (args.Length is 1 or 2 && args[0] == "--file-icons")
+{
+    // ファイル一覧のアイコンを各 DPI で描いて確かめ、出力先を渡せば拡大した見本を書き出す。
+    int iconFailures = 0;
+    FileIconRendering.Run((ok, name) => { if (!ok) iconFailures++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name); },
+        args.Length == 2 ? args[1] : null);
+    Environment.ExitCode = iconFailures == 0 ? 0 : 1;
+    return;
+}
+
+if (args.Contains("--zip-add"))
+{
+    // ZIP への追加だけを試し、失敗した項目も最後まで表示する。
+    string zipRoot = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "MirrorFlux-zip-add-" + Guid.NewGuid().ToString("N"))).FullName;
+    int failures = 0;
+    await ZipAddRegression.Run(zipRoot, (ok, name) => { if (!ok) failures++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name); });
+    try { Directory.Delete(zipRoot, true); } catch { }
+    Environment.ExitCode = failures == 0 ? 0 : 1;
     return;
 }
 
@@ -443,25 +534,31 @@ try
     await CopyResultRegression.Run(root, Check);
     await ArchiveUpdateRegression.Run(root, Check);
     await LhaWriterRegression.Run(root, Check);
+    await DiskImageRegression.Run(root, Check);
+    await ZipAddRegression.Run(root, Check);
     if (args.Contains("--refactor"))
     {
         Console.WriteLine($"Passed {passed} refactoring checks.");
         return;
     }
     FunctionKeyBindingRegression.Run(root, Check);
+    FileIconRendering.Run(Check);
     ViewerFunctionBindingRegression.Run(root, Check);
     if (args.Contains("--function-keys"))
     {
         ShiftFunctionLabelRegression.Run(root, Check);
+        ViewerViewportRegression.Run(Check);
         SoundFunctionLabelRegression.Run(Check);
         Console.WriteLine($"Passed {passed} function key checks.");
         return;
     }
     MusicRegression.Run(Check);
+    MusicShutdownRegression.Run(Directory.GetCurrentDirectory(), Check);
     VgmAudioRegression.Run(Check);
     GmeAudioRegression.Run(Check);
     RarRegression.Run(Check);
     WindowsImageCodecRegression.Run(Check);
+    ImageLoadingRegression.Run(Check);
     S98Regression.Run(Check);
     MdxRegression.Run(Check);
     PdxPcmRegression.Run(Check);
@@ -474,11 +571,13 @@ try
     FileOperationQueueRegression.Run(root, Check);
     StartupWindowPlacementRegression.Run(Check);
     SuspendPlaybackRegression.Run(Check);
+    await SleepResilienceRegression.Run(root, Check);
     CharsetDetectorRegression.Run(Check);
     await ExplorerFolderRegression.Run(root, Check);
     await ExternalProgramRegression.Run(root, Check);
     TextViewerRegression.Run(Check);
     TextViewerFeaturesRegression.Run(Check);
+    MarkdownMinimapRegression.Run(Check);
     SoundFunctionLabelRegression.Run(Check);
     await ArchiveEncodingRegression.Run(root, Check);
     await TarArchiveRegression.Run(root, Check);
@@ -668,12 +767,12 @@ try
     Check(MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_F10 ---- &sort;", out var f10SortBinding) &&
         f10SortBinding?.Command == MirrorFlux.Input.AppCommand.Sort &&
         f10SortBinding.Key == System.Windows.Input.Key.F10, "sort F10 key binding parsed");
-    Check(MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_- -t-- &samepath;", out var syncBinding) &&
+    Check(MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_- ---- &samepath;", out var syncBinding) &&
         syncBinding?.Command == MirrorFlux.Input.AppCommand.SyncPanePath &&
         syncBinding.Key == System.Windows.Input.Key.OemMinus &&
-        syncBinding.Modifiers == System.Windows.Input.ModifierKeys.None, "sync pane path KEY_- -t-- key binding parsed");
-    Check(MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_- ---- &syncpath;", out var syncBinding2) &&
-        syncBinding2?.Command == MirrorFlux.Input.AppCommand.SyncPanePath, "sync pane path &syncpath; parsed");
+        syncBinding.Modifiers == System.Windows.Input.ModifierKeys.None, "sync pane path KEY_- ---- key binding parsed");
+    Check(!MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_- ---- &syncpath;", out _),
+        "Removed syncpath command alias is rejected");
 
     // Same-folder copy & read-only overwrite tests
     var sameCopyDir = Directory.CreateDirectory(Path.Combine(root, "same-copy")).FullName;
@@ -852,7 +951,7 @@ try
     var store = new SettingsStore(settingsPath);
     var settings = new AppSettings { ColMarkFg = "#123456", LogRows = 3, LeftSortMode = "type_desc", RightSortMode = "date_asc" };
     settings.ViewerFunctionLabels[1] = "ラップ切替";
-    settings.GraphicViewerFunctionLabels[4] = "AdobePhotoshop";
+    settings.ImageFunctionLabels[4] = "AdobePhotoshop";
     settings.ThemeColors["DirectoryText"] = "#ABCDEF";
     settings.ExtBindings.Add(new MirrorFlux.Models.ExtBindingItem(".custom", MirrorFlux.Input.AppCommand.TextViewer, "textviewer"));
     Check(store.TrySave(settings, out var error), "save settings: " + error);
@@ -867,14 +966,14 @@ try
     Check(store.Load().Settings.ColMarkFg == "#123456", "mark foreground survives save/load");
     Check(store.Load().Settings.LeftSortMode == "type_desc" && store.Load().Settings.RightSortMode == "date_asc", "independent left/right sort settings survive save/load");
     Check(store.Load().Settings.ViewerFunctionLabels[1] == "ラップ切替", "viewer fn label survives save/load");
-    Check(store.Load().Settings.GraphicViewerFunctionLabels[4] == "AdobePhotoshop", "graphic viewer fn label survives save/load");
+    Check(store.Load().Settings.ImageFunctionLabels[4] == "AdobePhotoshop", "graphic viewer fn label survives save/load");
     string labelText = File.ReadAllText(settingsPath);
-    Check(labelText.Contains("%vfn02\tラップ切替") && labelText.Contains("%fn01\t") && labelText.Contains("%mfn12\t") &&
-        labelText.Contains("%gvfn10\t") && !labelText.Contains("%gvfn11"), "function labels are written per key and skip the unused graphic F11");
+    Check(labelText.Contains("%vfn02                 ラップ切替") && labelText.Contains("%fn01                  ") && labelText.Contains("%mfn12                 ") &&
+        labelText.Contains("%ifn05                 AdobePhotoshop"), "function labels are aligned and written per key");
     string labelAliasPath = Path.Combine(root, "label-alias.ini");
     File.WriteAllText(labelAliasPath, "%fn1\t別名\n%gvfn11\t無効\n%mfn12\t閉じる\n%fn13\t範囲外\n");
     var labelAlias = new SettingsStore(labelAliasPath).Load().Settings;
-    Check(labelAlias.FileFunctionLabels[0] == "別名" && labelAlias.GraphicViewerFunctionLabels[10] == "" &&
+    Check(labelAlias.FileFunctionLabels[0] == "別名" && labelAlias.ImageFunctionLabels[10] == null &&
         labelAlias.MusicFunctionLabels[11] == "閉じる" && labelAlias.FileFunctionLabels.Length == 12,
         "function label keys accept one-digit numbers and ignore graphic F11 and out-of-range keys");
     Check(FileEntry.FormatFileSize(0) == "0 Byte" && FileEntry.FormatFileSize(1023) == "1023 Byte" &&
@@ -899,18 +998,17 @@ try
     var legacyThemePath = Path.Combine(root, "legacy-theme.ini");
     File.WriteAllText(legacyThemePath, "%col_screen #445566\n");
     Check(new SettingsStore(legacyThemePath).Load().Settings.ColScreen == "#445566", "legacy col theme name remains readable");
+    IniExplicitSettingsRegression.Run(root, Check);
     var legacyMusicSettingsPath = Path.Combine(root, "legacy-music.ini");
     File.WriteAllText(legacyMusicSettingsPath, ".txt ---- &textviewer;\n.vgm ---- &vgmplayer;\n.vgz ---- &vgmplayer;\n>KEY_ENTER ---- &extexec;\n");
     var upgradedMusicSettings = new SettingsStore(legacyMusicSettingsPath).Load().Settings;
-    Check(upgradedMusicSettings.ExtBindings.Any(b => b.Extension == ".txt" && b.Command == MirrorFlux.Input.AppCommand.TextViewer) &&
-        upgradedMusicSettings.ExtBindings.Any(b => b.Extension == ".vgm" && b.Modifiers == System.Windows.Input.ModifierKeys.None && b.Command == MirrorFlux.Input.AppCommand.MiniPlayer) &&
-        upgradedMusicSettings.ExtBindings.Any(b => b.Extension == ".vgm" && b.Modifiers == System.Windows.Input.ModifierKeys.Shift && b.Command == MirrorFlux.Input.AppCommand.VgmPlayer) &&
-        upgradedMusicSettings.ExtBindings.Any(b => b.Extension == ".vgz" && b.Modifiers == System.Windows.Input.ModifierKeys.None && b.Command == MirrorFlux.Input.AppCommand.MiniPlayer) &&
-        upgradedMusicSettings.ExtBindings.Any(b => b.Extension == ".vgz" && b.Modifiers == System.Windows.Input.ModifierKeys.Shift && b.Command == MirrorFlux.Input.AppCommand.VgmPlayer),
-        "legacy VGM defaults migrate to plain mini and shifted full player");
-    Check(upgradedMusicSettings.KeyBindings.Any(b => b.Key == System.Windows.Input.Key.Return &&
-        b.Modifiers == System.Windows.Input.ModifierKeys.Shift && b.Command == MirrorFlux.Input.AppCommand.ExtExecWindows),
-        "legacy key settings gain Shift+Enter extension execution");
+    Check(upgradedMusicSettings.ExtBindings.Count == 3 &&
+        upgradedMusicSettings.ExtBindings.Any(b => b.Extension == ".txt" && b.Command == MirrorFlux.Input.AppCommand.TextViewer) &&
+        upgradedMusicSettings.ExtBindings.Where(b => b.Extension is ".vgm" or ".vgz").All(b =>
+            b.Modifiers == System.Windows.Input.ModifierKeys.None && b.Command == MirrorFlux.Input.AppCommand.VgmPlayer),
+        "Explicit legacy extension mappings are preserved without supplementation");
+    Check(upgradedMusicSettings.KeyBindings.Count == 1 && upgradedMusicSettings.KeyBindings[0].Modifiers == System.Windows.Input.ModifierKeys.None,
+        "Missing shifted key mappings remain unbound");
     var template = new SettingsStore(Path.GetFullPath("mf.default.ini")).Load().Settings;
     Check(template.LogRows == 6 && new AppSettings().LogRows == 6 && template.ThemeColors.ContainsKey("MusicMeterLit"), "default template and settings use six log rows and expose named theme colors");
     string[] defaultIniLines = File.ReadAllLines(Path.GetFullPath("mf.default.ini"));
@@ -941,8 +1039,8 @@ try
         "default INI aligns key flags and trailing comments within each key section");
     string defaultIniText = string.Join('\n', defaultIniLines);
     Check(defaultIniText.IndexOf(">KEY_C ", StringComparison.Ordinal) < defaultIniText.IndexOf(">KEY_D ", StringComparison.Ordinal) &&
-        defaultIniText.IndexOf(">KEY_V ", StringComparison.Ordinal) < defaultIniText.IndexOf("# [ 特殊キー ]", StringComparison.Ordinal) &&
-        defaultIniText.IndexOf("# [ 特殊キー ]", StringComparison.Ordinal) < defaultIniText.IndexOf(">KEY_ENTER ", StringComparison.Ordinal),
+        defaultIniText.IndexOf(">KEY_V ", StringComparison.Ordinal) < defaultIniText.IndexOf("# 特殊キー", StringComparison.Ordinal) &&
+        defaultIniText.IndexOf("# 特殊キー", StringComparison.Ordinal) < defaultIniText.IndexOf(">KEY_ENTER ", StringComparison.Ordinal),
         "default key settings are alphabetized with special keys separated");
     Check(NaturalStringComparer.Instance.Compare("track2.vgm", "track10.vgm") < 0, "Windows Explorer natural name ordering");
     Check(template.KeyBindings.Count == new AppSettings().KeyBindings.Count, "default template bindings");
@@ -966,10 +1064,29 @@ try
         Check(template.ExtBindings.Any(b => b.Extension == extension && b.Modifiers == System.Windows.Input.ModifierKeys.None && b.Command == MirrorFlux.Input.AppCommand.MiniPlayer), $"default template has plain {extension} mini-player binding");
     }
     Check(template.ViewerFunctionLabels[0] == "ヘルプ" && template.ViewerFunctionLabels[11] == "閉じる", "default template viewer function keys");
-    Check(template.GraphicViewerFunctionLabels[0] == "ヘルプ" && template.GraphicViewerFunctionLabels[4] == "PhotoShop" && template.GraphicViewerFunctionLabels[11] == "終了", "default template graphic viewer function keys");
+    Check(template.ImageFunctionLabels[0] == "ヘルプ" && template.ImageFunctionLabels[4] == "幅合せ" && template.ImageFunctionLabels[11] == "閉じる", "default template graphic viewer function keys");
     Check(MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(".webp") &&
           MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(".heif") &&
           MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(".png"), "graphic viewer supports webp, heif, png");
+    // macOS 由来の分かれた濁点（NFD）の名前は、表示だけ1文字（NFC）にまとめ、操作に使う名前は変えない。
+    string nfdName = "原作秋葉原取材(ラジオ会館１)01.JPG";
+    var nfdEntry = new FileEntry(Path.Combine(root, nfdName), nfdName, false, false, 1, DateTime.Now);
+    Check(nfdEntry.Name == nfdName && nfdEntry.BaseName == "原作秋葉原取材(ラジオ会館１)01" && nfdEntry.ExtText == ".JPG" &&
+          nfdEntry.DisplayName == "原作秋葉原取材(ラジオ会館１)01.JPG" &&
+          new FileEntry(root, "ジ", true, false, 0, DateTime.Now).DisplayName == "[ジ]",
+        "file list shows NFD names composed while keeping the real name");
+    Check(MirrorFlux.Services.ScreenText.Compose("a\uD800b") == "a\uD800b" && MirrorFlux.Services.ScreenText.Compose(null) == "",
+        "screen text keeps names it cannot normalize");
+    // 読み込みが対応する PSB も、前後移動・アーカイブの先読みの対象にする。
+    Check(MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(".psd") &&
+          MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(".PSB"), "graphic viewer supports psd and psb");
+    Check(new[] { ".mag", ".mki", ".pi", ".PIC", ".p2", ".Q4", ".tim", ".tm2", ".tim2" }.All(MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension) &&
+          new[] { ".mag", ".mki", ".pi", ".pic", ".p2", ".q4", ".tim", ".tm2", ".tim2" }.All(e => defaultIniLines.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^" + System.Text.RegularExpressions.Regex.Escape(e) + @"\s+----\s+&graphicviewer;"))),
+          "graphic viewer and the default INI open mag, mki, pi, pic, p2, q4, tim and tim2");
+
+    Check(new[] { ".epub", ".cbz", ".cbr", ".cb7", ".avif", ".jng", ".clip", ".sai", ".sai2" }.All(e =>
+        MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(e) &&
+        defaultIniLines.Any(l => l.StartsWith(e + " ") && l.Contains("&graphicviewer;"))), "image books, AVIF, JNG, CLIP and SAI have default image bindings");
 
     // VGM ヘッダパース検証
     byte[] dummyVgm = new byte[128];
@@ -1196,7 +1313,14 @@ try
         "default ExtBindings maps .vgz to MiniPlayer");
     var shiftEnterBinding = defaultSettings.KeyBindings.FirstOrDefault(b => b.Key == System.Windows.Input.Key.Return && b.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift));
     Check(shiftEnterBinding?.Command == MirrorFlux.Input.AppCommand.ExtExecWindows, "default KeyBindings maps Shift+Enter to Windows fallback execution");
+    // キーはINIに書いたものだけが効くため、初期INIの割り当てで確かめる。
+    var defaultIniCopy = Path.Combine(root, "default-keys.ini");
+    File.Copy(Path.GetFullPath("mf.default.ini"), defaultIniCopy, overwrite: true);
+    var defaultIniKeys = new MirrorFlux.Services.SettingsStore(defaultIniCopy).Load().Settings.KeyBindings;
     var keys = new MirrorFlux.Input.KeyBindingService();
+    Check(!keys.TryResolve(System.Windows.Input.Key.D, System.Windows.Input.ModifierKeys.None, out _),
+        "KeyBindingService has no keys until INI bindings are applied");
+    keys.ApplyBindings(defaultIniKeys);
     Check(keys.TryResolve(System.Windows.Input.Key.Return, System.Windows.Input.ModifierKeys.Shift, out var shifted)
         && shifted.Command == MirrorFlux.Input.AppCommand.ExtExecWindows && shifted.Modifiers == System.Windows.Input.ModifierKeys.Shift,
         "Shift+Enter reaches modifier-aware Windows fallback execution");
@@ -1209,8 +1333,8 @@ try
 
     Check(MirrorFlux.Input.IniKeyParser.TryParseCommand("miniplayer", out var parsedCmd1) && parsedCmd1 == MirrorFlux.Input.AppCommand.MiniPlayer,
         "IniKeyParser parses 'miniplayer'");
-    Check(MirrorFlux.Input.IniKeyParser.TryParseCommand("vgmplay", out var parsedCmd2) && parsedCmd2 == MirrorFlux.Input.AppCommand.MiniPlayer,
-        "IniKeyParser parses 'vgmplay' as MiniPlayer");
+    Check(!MirrorFlux.Input.IniKeyParser.TryParseCommand("vgmplay", out _),
+        "Removed vgmplay command alias is rejected");
     var miniItem = new MirrorFlux.Models.KeyBindingItem(System.Windows.Input.Key.Return, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.MiniPlayer, "miniplayer");
     Check(MirrorFlux.Input.IniKeyParser.FormatLine(miniItem).Contains("&miniplayer;"),
         "IniKeyParser formats MiniPlayer as '&miniplayer;'");
@@ -1244,15 +1368,17 @@ try
         var rendered = await pdfDoc.RenderPageAsync(0, 200, 100);
         Check(rendered.Bitmap != null && rendered.Bitmap.PixelWidth > 0 && rendered.Bitmap.PixelHeight > 0, "WindowsPdfDocument rendered PDF page to BitmapSource");
     }
+    await PdfRenderRegression.RunAsync(root, Check);
 
     var kbs = new MirrorFlux.Input.KeyBindingService();
+    kbs.ApplyBindings(defaultIniKeys);
     Check(kbs.TryResolve(System.Windows.Input.Key.OemMinus, System.Windows.Input.ModifierKeys.None, out var cmdMinus) &&
         cmdMinus.Command == MirrorFlux.Input.AppCommand.SyncPanePath, "KeyBindingService resolves OemMinus as SyncPanePath");
     Check(kbs.TryResolve(System.Windows.Input.Key.Subtract, System.Windows.Input.ModifierKeys.None, out var cmdSub) &&
         cmdSub.Command == MirrorFlux.Input.AppCommand.SyncPanePath, "KeyBindingService resolves Subtract (numpad minus) as SyncPanePath");
     var syncItem = new MirrorFlux.Models.KeyBindingItem(System.Windows.Input.Key.OemMinus, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.SyncPanePath, "samepath");
-    Check(MirrorFlux.Input.IniKeyParser.FormatLine(syncItem).Contains("KEY_-") && MirrorFlux.Input.IniKeyParser.FormatLine(syncItem).Contains("&samepath;"),
-        "IniKeyParser formats SyncPanePath with KEY_- and &samepath;");
+    Check(MirrorFlux.Input.IniKeyParser.FormatLine(syncItem).Contains("KEY_MINUS") && MirrorFlux.Input.IniKeyParser.FormatLine(syncItem).Contains("&samepath;"),
+        "IniKeyParser formats SyncPanePath with KEY_MINUS and &samepath;");
 
     MirrorFlux.Tests.NdsifRegression.Run(Check);
 

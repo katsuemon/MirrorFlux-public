@@ -4,11 +4,9 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media;
 using MirrorFlux.Input;
 using MirrorFlux.Models;
 using MirrorFlux.Services;
-using MirrorFlux.Services.Music;
 
 namespace MirrorFlux.ViewModels;
 
@@ -73,6 +71,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             AddLog(_startupWarning, "WARN");
         }
+        foreach (string warning in _settings.MenuWarnings) AddLog(warning, "WARN");
         StatusMessage = "準備完了";
 
         // CPU使用率は前回との差で求めるので、最初の基準値をここで取っておく。
@@ -234,17 +233,18 @@ public sealed partial class MainViewModel : ObservableObject
     public string ViewerStatusText
     {
         get => _viewerStatusText;
-        set => SetProperty(ref _viewerStatusText, value);
+        set => SetProperty(ref _viewerStatusText, ScreenText.Compose(value));
     }
 
     public string ViewerLocationText
     {
         get => _viewerLocationText;
-        set => SetProperty(ref _viewerLocationText, value);
+        set => SetProperty(ref _viewerLocationText, ScreenText.Compose(value));
     }
 
     public event Action<string, bool, bool, bool, bool, bool, bool>? OpenViewerRequested;
     public event Action? CloseViewerRequested;
+    public event Action<AppCommand, bool>? SoundBarCommandRequested;
     public event Action<int>? ViewerFunctionKeyRequested;
 
     private bool _functionShiftPressed, _isHexViewer;
@@ -267,30 +267,6 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action<int>? ViewerShiftFunctionKeyRequested;
 
     /// <summary>
-    /// Shiftを押している間のファイル一覧のファンクションキーの表示を返す。
-    /// Shiftを押していないか、Shift付きのファンクションキーが一つも設定されていなければ null を返す。
-    /// </summary>
-    private string? ShiftFunctionLabel(int number)
-    {
-        if (!FunctionShiftPressed) return null;
-        if (!_settings.KeyBindings.Any(b => b.Modifiers == ModifierKeys.Shift && b.Key >= Key.F1 && b.Key <= Key.F12)) return null;
-        return FunctionKeyBindings.TryResolve(_settings.KeyBindings, number, ModifierKeys.Shift, out var command)
-            ? FunctionKeyBindings.Label(command.Command) : "";
-    }
-
-    /// <summary>
-    /// ファイル一覧のファンクションキーの表示を返す。
-    /// 既定のコマンドのままならINIの表示名を、別のコマンドに変えていればそのコマンド名を使う。
-    /// </summary>
-    private string FileFunctionLabel(int number, string configuredLabel)
-    {
-        FunctionKeyBindings.TryResolve(_settings.KeyBindings, number, ModifierKeys.None, out var command);
-        var original = FunctionKeyBindings.CreateDefaults().ElementAt(number - 1).Command;
-        if (command.Command == AppCommand.None) return "";
-        return command.Command == original ? configuredLabel : FunctionKeyBindings.Label(command.Command);
-    }
-
-    /// <summary>
     /// ファンクションキーの表示をすべて更新する。
     /// </summary>
     public void RefreshFunctionKeyLabels()
@@ -299,37 +275,32 @@ public sealed partial class MainViewModel : ObservableObject
         for (int number = 1; number <= 12; number++) OnPropertyChanged($"Fn{number:00}Label");
     }
 
-    private string CurrentViewerContext => IsVideoViewer ? "video" : IsMusicPlayerViewer ? "music" : IsPdfViewer ? "pdf" : IsGraphicViewer ? "graphic" : IsHexViewer ? "hex" : "text";
+    private string CurrentViewerContext => IsVideoViewer ? "video" : IsMusicPlayerViewer ? "music" : (IsPdfViewer || IsGraphicViewer) ? "image" : IsHexViewer ? "hex" : "text";
 
     /// <summary>
     /// 指定番号のファンクションキーの表示を、ファイル一覧か表示中のビューアに合わせて返す。
     /// </summary>
     private string FunctionLabel(int number)
     {
-        // ファイル一覧ではファイル一覧用の表示を使う。
-        if (!IsViewerActive) return ShiftFunctionLabel(number) ?? FileFunctionLabel(number, _settings.FileFunctionLabels[number - 1]);
-        // ビューアではキー設定から割り当てられた動作を探す。
-        var action = ViewerFunctionBindings.Resolve(_settings.ViewerKeyBindings, CurrentViewerContext, number,
-            FunctionShiftPressed ? ModifierKeys.Shift : ModifierKeys.None);
-        if (action == null || action.Number == 0) return "";
-        // Shift付き・PDF・動画、バイナリビューアのF6/F7は動作自体の表示名を使う。
-        if (action.Shift || IsPdfViewer || IsVideoViewer || action.Number > 12) return action.Label;
-        if (IsHexViewer && action.Number is 6 or 7) return action.Label;
-        // それ以外はビューアの種類ごとのINIの表示名を使う。
-        string[] labels = IsMusicPlayerViewer ? _settings.MusicFunctionLabels
-            : IsGraphicViewer ? _settings.GraphicViewerFunctionLabels
-            : _settings.ViewerFunctionLabels;
-        return labels[action.Number - 1];
+        string viewer = IsViewerActive ? CurrentViewerContext : "file";
+        string? configured = _settings.FunctionLabels(viewer, FunctionShiftPressed)[number - 1];
+        if (configured != null) return configured;
+        var modifiers = FunctionShiftPressed ? ModifierKeys.Shift : ModifierKeys.None;
+        if (IsViewerActive)
+            return ViewerFunctionBindings.Resolve(_settings.ViewerKeyBindings, viewer, number, modifiers)?.Label ?? "";
+        return FunctionKeyBindings.TryResolve(_settings.KeyBindings, number, modifiers, out var command)
+            ? FunctionKeyBindings.Label(command.Command) : "";
     }
 
     /// <summary>
     /// ビューア表示中のファンクションキーを、キー設定に従ってビューアへ伝える。
     /// </summary>
-    public void ExecuteViewerFunctionKey(int number, ModifierKeys modifiers)
+    public void ExecuteViewerFunctionKey(int number, ModifierKeys modifiers, bool repeat = false)
     {
         if (IsLoading || !IsViewerActive || number is < 1 or > 12) return;
         var action = ViewerFunctionBindings.Resolve(_settings.ViewerKeyBindings, CurrentViewerContext, number, modifiers);
-        if (action == null || action.Number == 0) return;
+        if (action == null || action.Number == 0 ||
+            (IsMusicPlayerViewer && repeat && MusicKeyCommands.IgnoreRepeat(action.Command))) return;
         if (action.Shift) ViewerShiftFunctionKeyRequested?.Invoke(action.Number);
         else ViewerFunctionKeyRequested?.Invoke(action.Number);
     }
@@ -350,7 +321,8 @@ public sealed partial class MainViewModel : ObservableObject
     public string StatusMessage
     {
         get => _statusMessage;
-        set => SetProperty(ref _statusMessage, value);
+        // ファイル名の分かれた濁点（NFD）は表示のときだけ1文字にまとめる。
+        set => SetProperty(ref _statusMessage, ScreenText.Compose(value));
     }
 
     public string ClockText
@@ -843,14 +815,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// キーやボタンから起動したコマンドを実行する。
     /// 例外でアプリ全体を終了させないよう、内容をログへ出してその操作だけを中止する。
     /// </summary>
-    public async Task ExecuteAsync(ResolvedCommand resolved)
+    public async Task ExecuteAsync(ResolvedCommand resolved, bool repeat = false)
     {
         try
         {
-            await ExecuteCoreAsync(resolved);
+            await ExecuteCoreAsync(resolved, repeat);
             if (resolved.FollowingCommands is { } following)
                 foreach (var next in following)
-                    await ExecuteCoreAsync(next with { Modifiers = resolved.Modifiers });
+                    await ExecuteCoreAsync(next with { Modifiers = resolved.Modifiers }, repeat);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -863,20 +835,26 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>
     /// コマンドの種類ごとに対応する処理へ振り分ける。Loading中は受け付けない。
     /// </summary>
-    private async Task ExecuteCoreAsync(ResolvedCommand resolved)
+    private async Task ExecuteCoreAsync(ResolvedCommand resolved, bool repeat)
     {
         if (IsLoading) return;
 
+        if (SoundBarCommands.IsCommand(resolved.Command))
+        {
+            SoundBarCommandRequested?.Invoke(resolved.Command, repeat);
+            return;
+        }
         switch (resolved.Command)
         {
             // 外部アプリの起動とヘルプ。
             case AppCommand.ExternalProgram:
                 await ExecuteExternalProgramAsync(resolved.ExternalCommand);
                 break;
+            case AppCommand.CommandMenu:
+                await OpenCommandMenuAsync(resolved.ExternalCommand);
+                break;
             case AppCommand.Help:
-                AddLog($"[ヘルプ] [↑↓]選択 [←→]外向きは親へ/内向きは切替 [Tab]左右切替 [Enter]開く [BS]親へ [Space]マーク [Ctrl+R/F11]更新 [F1-F12]機能", "HELP");
-                if (MirrorFlux.Services.Music.MusicPlaybackService.Instance.IsPlaying)
-                    AddLog("[サウンドバー] Ctrl+P 一時停止/再開  Ctrl+S 停止  Ctrl+←/→ 5秒シーク  Ctrl+↑/↓ 曲番号  Ctrl+M サウンドビューア", "HELP");
+                foreach (string line in KeyBindingDisplay.FileHelp(_settings.KeyBindings)) AddLog(line, "HELP");
                 StatusMessage = string.Join(" ", Enumerable.Range(1, 12).Select(number => $"F{number}:{FunctionLabel(number)}"));
                 break;
             case AppCommand.View:

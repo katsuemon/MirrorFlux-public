@@ -25,12 +25,12 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
     private readonly IMusicPlaybackService _player;
     private readonly FilePaneViewModel? _sourcePane;
     /// <summary>
-    /// 曲リストの1項目。フォルダやアーカイブも含む。InternalTitle は MDX の曲内タイトルか VGM の GD3 の曲名。
+    /// 曲リストの1項目。フォルダやアーカイブも含む。InternalTitle は MDX の曲内タイトルか VGM の GD3 または S98 タグの曲名。
     /// </summary>
     private sealed record BrowserItem(string Path, string Name, bool IsDirectory = false, bool IsParent = false, string? InternalTitle = null)
     {
         public bool IsMdx => !IsDirectory && string.Equals(System.IO.Path.GetExtension(Path), ".mdx", StringComparison.OrdinalIgnoreCase);
-        public bool IsVgm => !IsDirectory && System.IO.Path.GetExtension(Path).ToLowerInvariant() is ".vgm" or ".vgz";
+        public bool IsTitleTrack => !IsDirectory && System.IO.Path.GetExtension(Path).ToLowerInvariant() is ".vgm" or ".vgz" or ".s98";
     }
 
     /// <summary>
@@ -42,7 +42,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         public override string ToString() => Title.Length == 0 ? Head : $"{Head}  {Title}";
     }
 
-    // VGM の行に GD3 の曲名を出すか（偽ならファイル名）。ビューアを開き直しても保つ。
+    // VGM・S98 の行にタグの曲名を出すか（偽ならファイル名）。ビューアを開き直しても保つ。
     private static bool s_showVgmTitles = true;
     internal static bool ShowVgmTitles { get => s_showVgmTitles; set => s_showVgmTitles = value; }
     private readonly IReadOnlyList<ViewerFunctionBinding> _bindings;
@@ -82,6 +82,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
     public bool IsPromptActive => false;
     public event EventHandler? StatusChanged;
     public event EventHandler? CloseRequested;
+    public event EventHandler? DriveRequested;
 
     public MusicPlayerControl() : this(MusicPlaybackService.Instance) { }
 
@@ -92,7 +93,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
     {
         _player = player;
         _sourcePane = sourcePane;
-        _bindings = (bindings ?? ViewerFunctionBindings.CreateDefaults()).Where(b => b.Viewer == "music" && b.InputKey != null).ToArray();
+        _bindings = (bindings ?? []).Where(b => b.Viewer == "music").ToArray();
         _hooks = new MusicPlaybackHooks(player, OnPlaybackStarted, OnPlaybackChanged, OnFrame);
         InitializeComponent();
         // 鍵盤のホイールでチャンネルをスクロールし、レベルメーターのクリックでチャンネルをミュートする。
@@ -174,25 +175,25 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         ElapsedTimeDisplay.Margin = new Thickness(0, 0, rightMargin, topY - pitch);
         TotalTimeSevenSegment.Margin = new Thickness(0, 0, rightMargin, topY - pitch * 2);
         LoopCountSevenSegment.Margin = new Thickness(0, 0, rightMargin, topY - pitch * 3);
-        FmCoreText.Width = 114;
-        FmCoreText.Margin = new Thickness(0, 0, rightMargin, LoopCountSevenSegment.Margin.Bottom - 27);
+        // 音源コア欄は7セグメント表示と同じ幅にし、見出しの位置を上のLOOP COUNTSと揃える。
+        SoundCoreText.Width = CurrentClockSevenSegment.FixedWidth;
+        SoundCoreText.Margin = new Thickness(0, 0, rightMargin, LoopCountSevenSegment.Margin.Bottom - 27);
         ExtDeviceText.Width = 114;
-        ExtDeviceText.Margin = new Thickness(0, 0, rightMargin, FmCoreText.Margin.Bottom - 27);
+        ExtDeviceText.Margin = new Thickness(0, 0, rightMargin, SoundCoreText.Margin.Bottom - 27);
 
-        // 曲情報の行は最初のチャンネルより20ピクセル左から始め、右の7セグメント表示の手前で止める。音源の行だけ右端まで使う。
+        // 曲情報の行は最初のチャンネルより20ピクセル左から始め、右の7セグメント表示やSOUND CORE・EXT DEVICE欄の手前で止める。
+        // 長い文字列は行の中で流れるので、右の欄の下に潜らせない。
         const double gd3ShiftLeft = 20.0;
         double gd3Left = first.Left - gd3ShiftLeft;
         double gd3RightMargin = rightMargin + CurrentClockSevenSegment.FixedWidth + 20;
         double gd3RowWidth = Math.Max(0, width - gd3RightMargin - gd3Left);
-
-        double fullGd3RowWidth = Math.Max(0, width - rightMargin - gd3Left);
 
         SetGd3RowBounds(Gd3TrackTitleRow, gd3Left, gd3RowWidth, topY);
         SetGd3RowBounds(Gd3GameTitleRow, gd3Left, gd3RowWidth, topY - pitch);
         SetGd3RowBounds(Gd3SystemNameRow, gd3Left, gd3RowWidth, topY - pitch * 2);
         SetGd3RowBounds(Gd3AuthorRow, gd3Left, gd3RowWidth, topY - pitch * 3);
         SetGd3RowBounds(Gd3FileTypeRow, gd3Left, gd3RowWidth, topY - pitch * 4);
-        SetGd3RowBounds(Gd3SoundSourceRow, gd3Left, fullGd3RowWidth, topY - pitch * 5);
+        SetGd3RowBounds(Gd3SoundSourceRow, gd3Left, gd3RowWidth, topY - pitch * 5);
         ControllerGraphicsText.Margin = new Thickness(0, 0, rightMargin, 312);
         TransportDisplay.Margin = new Thickness(gd3Left, 0, rightMargin, 259);
     }
@@ -222,7 +223,10 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
     private void OnFrame()
     {
         if (!_hooks.Subscribed || _closed || !IsVisible) return;
-        if (_player.IsPlaying && !_snapshot.IsPaused)
+        // 再生中に加え、停止後にメーターが0へ下がり切るまでも画面更新ごとに描く。
+        // 間隔が粗くばらつくタイマーだけに任せると、下がり方が引っかかって見えるため。
+        if (_player.IsPlaying && !_snapshot.IsPaused ||
+            IsStopped(_snapshot) && !(ViewerLevelDisplay.IsAtRest && SpectrumDisplay.IsAtRest))
             RenderSnapshot(_player.GetSnapshot());
     }
 
@@ -391,16 +395,16 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
     }
 
     /// <summary>
-    /// 曲リスト中の MDX の曲内タイトルと VGM の GD3 の曲名を別スレッドで読み、リストの表示に加える。途中でフォルダが変わったら結果を捨てる。
+    /// 曲リスト中の MDX の曲内タイトルと VGM の GD3 または S98 タグの曲名を別スレッドで読み、リストの表示に加える。途中でフォルダが変わったら結果を捨てる。
     /// </summary>
     private async Task EnrichTitlesAsync()
     {
-        // 対象の MDX・VGM を集め、別スレッドでタイトルを読む。
+        // 対象の MDX・VGM・S98 を集め、別スレッドでタイトルを読む。
         int browseGeneration = ++_browseGeneration;
         string browsePath = _browsePath;
         var candidates = _folderTracks
             .Select((item, index) => (item, index))
-            .Where(value => value.item.IsMdx || value.item.IsVgm)
+            .Where(value => value.item.IsMdx || value.item.IsTitleTrack)
             .ToArray();
         if (candidates.Length == 0) return;
 
@@ -419,7 +423,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
     }
 
     /// <summary>
-    /// 曲のタイトルを読む。MDX は先頭2048バイトのタイトル、VGM・VGZ は GD3 の曲名。
+    /// 曲のタイトルを読む。MDX は先頭2048バイトのタイトル、VGM・VGZ は GD3、S98 はタグの曲名。
     /// アーカイブ内なら1回の走査でまとめて読む。読めないファイルは飛ばす。
     /// </summary>
     private static List<(int Index, string Title)> ReadTitlesBatch(string browsePath, (BrowserItem item, int index)[] candidates)
@@ -440,6 +444,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
                 }
                 title = MdxFile.ReadTitle(buf.AsSpan(0, total));
             }
+            else if (string.Equals(Path.GetExtension(name), ".s98", StringComparison.OrdinalIgnoreCase)) title = S98Decoder.ReadTitle(input);
             else title = VgmFile.ReadGd3Title(input);
             return string.IsNullOrWhiteSpace(title) ? null : title.Trim();
         }
@@ -482,7 +487,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
     }
 
     /// <summary>
-    /// 曲リストの行を作る。VGM は切り替えに応じて GD3 の曲名かファイル名を出す。
+    /// 曲リストの行を作る。VGM・S98 は切り替えに応じてタグの曲名かファイル名を出す。
     /// MDX はファイル名の後ろにタイトルを置き、タイトルの位置を同じフォルダの MDX でそろえる。
     /// </summary>
     private List<TrackRow> BuildTrackRows()
@@ -495,7 +500,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         {
             var item = _folderTracks[index];
             string type = item.IsParent ? "UP" : item.IsDirectory ? "DIR" : Path.GetExtension(item.Path).TrimStart('.').ToUpperInvariant();
-            string name = item.IsVgm && s_showVgmTitles && !string.IsNullOrWhiteSpace(item.InternalTitle) ? item.InternalTitle! : item.Name;
+            string name = item.IsTitleTrack && s_showVgmTitles && !string.IsNullOrWhiteSpace(item.InternalTitle) ? item.InternalTitle! : item.Name;
             heads[index] = $"{index + 1,3:D2}  {type,-5}  {name}";
             if (item.IsMdx && !string.IsNullOrWhiteSpace(item.InternalTitle))
             {
@@ -537,7 +542,7 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         }
     }
 
-    /// <summary>VGM の行の表示を GD3 の曲名とファイル名で切り替える。</summary>
+    /// <summary>VGM・S98 の行の表示をタグの曲名とファイル名で切り替える。</summary>
     internal void ToggleVgmTitles()
     {
         s_showVgmTitles = !s_showVgmTitles;
@@ -595,11 +600,11 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         ElapsedTimeDisplay.Text = MusicDisplayDrawing.FormatTime(snapshot.CurrentTime);
         TotalTimeSevenSegment.Text = MusicPlayerShared.TotalTimeText(snapshot.TotalTime);
         LoopCountSevenSegment.Text = Math.Clamp(snapshot.LoopCount, 0, 9999).ToString("D4");
-        FmCoreText.Text = snapshot.FmCoreName;
+        SoundCoreText.Text = snapshot.SoundCoreName;
         ExtDeviceText.Text = snapshot.ExtDeviceName;
-        TitleText.Text = string.IsNullOrWhiteSpace(snapshot.Title) ? "NO MUSIC DATA LOADED" : snapshot.Title;
-        Gd3TrackTitleText.Text = string.IsNullOrWhiteSpace(snapshot.Title) ? "—" : snapshot.Title;
-        Gd3GameTitleText.Text = string.IsNullOrWhiteSpace(snapshot.GameTitle) ? "—" : snapshot.GameTitle;
+        TitleText.Text = string.IsNullOrWhiteSpace(snapshot.Title) ? "NO MUSIC DATA LOADED" : ScreenText.Compose(snapshot.Title);
+        Gd3TrackTitleText.Text = string.IsNullOrWhiteSpace(snapshot.Title) ? "—" : ScreenText.Compose(snapshot.Title);
+        Gd3GameTitleText.Text = string.IsNullOrWhiteSpace(snapshot.GameTitle) ? "—" : ScreenText.Compose(snapshot.GameTitle);
         Gd3SystemNameText.Text = string.IsNullOrWhiteSpace(snapshot.SystemName) ? "—" : snapshot.SystemName;
         Gd3AuthorText.Text = string.IsNullOrWhiteSpace(snapshot.Author) ? "—" : snapshot.Author;
         Gd3FileTypeText.Text = string.IsNullOrWhiteSpace(snapshot.ResolvedFileTypeDisplay) ? "—" : snapshot.ResolvedFileTypeDisplay;
@@ -636,7 +641,11 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         KeyboardRows.SetChannels(snapshot.Channels);
         ViewerGrid.Height = 12 * 42;
         UpdateRegisterDisplay();
-        SpectrumDisplay.SetLevels(snapshot.SpectrumLevels.Select(level => (double)level).ToArray(), Array.Empty<string>(), snapshot.IsPaused);
+        // 停止中（曲の終わりを含む）は、最後の値のまま残さず一定の速さで0まで下げる。一時停止中は値を止めたままにする。
+        // まだ一度も描いていない（停止中に開いた）ときは、空のバーを用意する。
+        if (IsStopped(snapshot) && SpectrumDisplay.ChannelCount > 0) SpectrumDisplay.Release();
+        else if (IsStopped(snapshot)) SpectrumDisplay.SetLevels(new double[snapshot.SpectrumLevels.Length], Array.Empty<string>());
+        else SpectrumDisplay.SetLevels(snapshot.SpectrumLevels.Select(level => (double)level).ToArray(), Array.Empty<string>(), snapshot.IsPaused);
         RenderVisibleChannelRange(snapshot);
         // 曲が終わったら、フェード中・リピート・連続再生のいずれかなら次の曲を予約する。
         if (completedTrack)
@@ -647,6 +656,9 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
                 ScheduleAutomaticAdvance(fadePending);
         }
     }
+
+    /// <summary>再生も一時停止もしていない（停止・曲の終わり）か。</summary>
+    private static bool IsStopped(MusicPlaybackSnapshot snapshot) => !snapshot.IsPlaying && !snapshot.IsPaused;
 
     /// <summary>
     /// 鍵盤で見えている16チャンネル分の、レベルメーター・パン・ノート番号の表示を更新する。ミュート中のチャンネルはレベルを0にする。
@@ -682,7 +694,10 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         // 各表示へ反映する。
         KeyboardRows.SetVisibleMask(masked);
         ViewerLevelDisplay.MaskedChannels = masked;
-        ViewerLevelDisplay.SetLevels(viewerLevels, Array.Empty<string>(), snapshot.IsPaused, viewerEnvelopes);
+        // 停止中（曲の終わりを含む）は、最後のレベルのまま残さず一定の速さで0まで下げる。
+        if (IsStopped(snapshot) && ViewerLevelDisplay.ChannelCount == viewerLevels.Length) ViewerLevelDisplay.Release();
+        else if (IsStopped(snapshot)) ViewerLevelDisplay.SetLevels(new double[viewerLevels.Length], Array.Empty<string>());
+        else ViewerLevelDisplay.SetLevels(viewerLevels, Array.Empty<string>(), snapshot.IsPaused, viewerEnvelopes);
         ViewerNoteDisplay.SetNotes(viewerNotes, viewerNoteActive);
         ViewerPanDisplay.SetPanLevels(viewerPanLeft, viewerPanRight, viewerPanActive);
         UpdateVelocityHeaderAlignment();
@@ -766,179 +781,103 @@ public partial class MusicPlayerControl : UserControl, IViewerControl
         finally { _openingTrack = false; }
     }
 
-    /// <summary>
-    /// ミュート切り替えのキーから表示位置を求める。1～8 は CH01～08、Shift+1～8 は CH09～16 に当たる。該当しなければ -1。
-    /// </summary>
-    private static int MaskSlot(Key key, ModifierKeys mods)
+    /// <summary>INIの明示キーだけを処理し、未設定キーを一覧の既定操作へ渡さない。</summary>
+    public bool HandleKeyDown(KeyEventArgs e) => HandleKey(e.NormalizedKey(), Keyboard.Modifiers, e.IsRepeat);
+
+    public bool HandleKey(Key key, ModifierKeys modifiers, bool repeat = false)
     {
-        if (mods != ModifierKeys.None && mods != ModifierKeys.Shift) return -1;
-        int slot = key is >= Key.D1 and <= Key.D8 ? key - Key.D1 :
-            key is >= Key.NumPad1 and <= Key.NumPad8 ? key - Key.NumPad1 : -1;
-        return slot < 0 ? -1 : slot + (mods == ModifierKeys.Shift ? 8 : 0);
-    }
-    /// <summary>
-    /// キー入力を処理する。ミュートのキーは押しっぱなしの繰り返しを無視して受け取り済みにする。
-    /// </summary>
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        Key key = e.NormalizedKey();
-        return (e.IsRepeat && MaskSlot(key, Keyboard.Modifiers) >= 0) || HandleKey(key, Keyboard.Modifiers);
+        int number = key is >= Key.F1 and <= Key.F12 ? key - Key.F1 + 1 : 0;
+        var binding = _bindings.LastOrDefault(b => b.Modifiers == modifiers &&
+            (number > 0 ? b.Number == number : b.InputKey == key));
+        if (binding != null && !(repeat && MusicKeyCommands.IgnoreRepeat(binding.Command)))
+            ExecuteCommand(binding.Command);
+        return true;
     }
 
-    /// <summary>
-    /// サウンドビューアのキー操作。ミュート、親フォルダへ移動、ファンクションキー、再生操作、曲リストの移動を扱う。
-    /// </summary>
-    public bool HandleKey(Key key, ModifierKeys modifiers)
+    /// <summary>Fキーボタンも通常キーと同じ命令を実行する。</summary>
+    public void ExecuteFunctionKey(int keyNumber)
     {
-        // ミュート、親フォルダへ移動、ファンクションキーを先に処理する。
-        int slot = MaskSlot(key, modifiers);
-        if (slot >= 0) { ToggleMask(slot); return true; }
-        // INI の [keys.music] で割り当てたファンクションキー以外のキー（既定は T で曲名とファイル名の切り替え）。
-        if (_bindings.LastOrDefault(b => b.InputKey == key && b.Modifiers == modifiers) is { } binding)
+        if (ViewerFunctionBindings.FindActionByNumber("music", keyNumber) is { } action)
+            ExecuteCommand(action.Command);
+    }
+
+    private void ExecuteCommand(string command)
+    {
+        if (command.StartsWith("mute", StringComparison.Ordinal) &&
+            int.TryParse(command.AsSpan(4), out int channel) && channel is >= 1 and <= 16)
         {
-            if (binding.Command == "titles") ToggleVgmTitles();
-            return true;
+            ToggleMask(channel - 1);
+            return;
         }
-        if (key == Key.Back || (key == Key.Up && modifiers.HasFlag(ModifierKeys.Alt)))
+        switch (command)
         {
-            GoToParent();
-            return true;
-        }
-        if (key >= Key.F1 && key <= Key.F12 && modifiers == ModifierKeys.None)
-        {
-            ExecuteFunctionKey(key - Key.F1 + 1);
-            return true;
-        }
-        // 閉じる、一時停止、前後の曲、ページ送り(Shift 付きは鍵盤のスクロール)、曲リストの移動と再生。
-        switch (key)
-        {
-            case Key.Escape:
-            case Key.Q: CloseRequested?.Invoke(this, EventArgs.Empty); return true;
-            case Key.Space: _player.TogglePause(); return true;
-            case Key.Left:
-            case Key.Right:
-                if (MusicPlayerShared.SelectRelativeTrack(_player, _snapshot, key == Key.Left ? -1 : 1))
+            case "volumeup":
+            case "volumedown":
+                _statusMessage = $"音量: {MusicPlayerShared.ChangeVolume(_player, command == "volumeup" ? 1 : -1)}%";
+                StatusChanged?.Invoke(this, EventArgs.Empty);
+                break;
+            case "help": ShowHelp(); break;
+            case "titles": ToggleVgmTitles(); break;
+            case "playpause":
+                if (_snapshot.IsPaused || _snapshot.IsPlaying) _player.TogglePause();
+                else _ = PlaySelectedTrackAsync();
+                break;
+            case "playselected": _ = PlaySelectedTrackAsync(); break;
+            case "previous": AdvanceToPreviousTrack(); break;
+            case "next": AdvanceToNextTrack(TransportDisplay.IsShuffleEnabled); break;
+            case "playall": TransportDisplay.IsPlayAllEnabled = !TransportDisplay.IsPlayAllEnabled; break;
+            case "repeat": TransportDisplay.IsRepeatEnabled = !TransportDisplay.IsRepeatEnabled; break;
+            case "shuffle": TransportDisplay.IsShuffleEnabled = !TransportDisplay.IsShuffleEnabled; break;
+            case "stop": OnStopClick(this, new RoutedEventArgs()); break;
+            case "loops":
+                TransportDisplay.TargetLoops = TransportDisplay.TargetLoops switch { 0 => 1, 1 => 2, _ => 0 };
+                break;
+            case "forward": OnFastForwardClick(); break;
+            case "backward": OnRewindClick(); break;
+            case "registers": ToggleRegisterBank(); break;
+            case "close": CloseRequested?.Invoke(this, EventArgs.Empty); break;
+            case "parent": GoToParent(); break;
+            case "drive": DriveRequested?.Invoke(this, EventArgs.Empty); break;
+            case "previoussubsong":
+            case "nextsubsong":
+                if (MusicPlayerShared.SelectRelativeTrack(_player, _snapshot, command == "previoussubsong" ? -1 : 1))
                 {
                     RenderSnapshot(_player.GetSnapshot());
                     StatusChanged?.Invoke(this, EventArgs.Empty);
                 }
-                return true;
-            case Key.PageUp:
-            case Key.PageDown:
-                int direction = key == Key.PageUp ? -1 : 1;
-                if (modifiers.HasFlag(ModifierKeys.Shift)) KeyboardRows.ScrollChannels(direction * 12);
-                else if (_folderTracks.Count > 0)
+                break;
+            case "keyboardup": KeyboardRows.ScrollChannels(-12); break;
+            case "keyboarddown": KeyboardRows.ScrollChannels(12); break;
+            case "moveup":
+            case "movedown":
+                if (_folderTracks.Count > 0)
+                {
+                    _selectedTrack = (_selectedTrack + (command == "moveup" ? -1 : 1) + _folderTracks.Count) % _folderTracks.Count;
+                    UpdateSelection();
+                }
+                break;
+            case "pageup":
+            case "pagedown":
+                if (_folderTracks.Count > 0)
                 {
                     int visibleRows = Math.Max(1, (int)Math.Floor(TrackListBox.ActualHeight / 18.0));
                     int pageRows = Math.Max(1, visibleRows - 2);
-                    _selectedTrack = Math.Clamp(_selectedTrack + direction * pageRows, 0, _folderTracks.Count - 1);
+                    _selectedTrack = Math.Clamp(_selectedTrack + (command == "pageup" ? -1 : 1) * pageRows, 0, _folderTracks.Count - 1);
                     UpdateSelection();
                 }
-                return true;
-            case Key.Up:
-            case Key.Down:
-                if (_folderTracks.Count > 0)
-                {
-                    _selectedTrack = (_selectedTrack + (key == Key.Up ? -1 : 1) + _folderTracks.Count) % _folderTracks.Count;
-                    UpdateSelection();
-                }
-                return true;
-            case Key.Return:
-                _ = PlaySelectedTrackAsync();
-                return true;
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// F1～F12 に割り当てたサウンドビューアの機能を実行する。番号は実際のキー割り当てを解決した後の機能番号。
-    /// </summary>
-    public void ExecuteFunctionKey(int keyNumber)
-    {
-        switch (keyNumber)
-        {
-            case 1: // ヘルプ
-                ShowHelp();
-                break;
-            case 13: // VGM の曲名とファイル名の切り替え（ファンクションキーに割り当てたとき）
-                ToggleVgmTitles();
-                break;
-            case 2: // 再生/一時停止
-                if (_snapshot.IsPaused) _player.TogglePause();
-                else if (_snapshot.IsPlaying) _player.TogglePause();
-                else _ = PlaySelectedTrackAsync();
-                break;
-            case 3: // 前曲
-                AdvanceToPreviousTrack();
-                break;
-            case 4: // 次曲
-                AdvanceToNextTrack(TransportDisplay.IsShuffleEnabled);
-                break;
-            case 5: // 全曲連続再生
-                TransportDisplay.IsPlayAllEnabled = !TransportDisplay.IsPlayAllEnabled;
-                break;
-            case 6: // 1曲リピート
-                TransportDisplay.IsRepeatEnabled = !TransportDisplay.IsRepeatEnabled;
-                break;
-            case 7: // シャッフル
-                TransportDisplay.IsShuffleEnabled = !TransportDisplay.IsShuffleEnabled;
-                break;
-            case 8: // 演奏停止
-                OnStopClick(this, new RoutedEventArgs());
-                break;
-            case 9: // ループ回数切替 (∞ LOOP → 1 LOOP → 2 LOOP)
-                TransportDisplay.TargetLoops = TransportDisplay.TargetLoops switch
-                {
-                    0 => 1,
-                    1 => 2,
-                    _ => 0
-                };
-                break;
-            case 10: // 5秒早送り
-                OnFastForwardClick();
-                break;
-            case 11: // レジスタ切替
-                ToggleRegisterBank();
-                break;
-            case 12: // 終了
-                CloseRequested?.Invoke(this, EventArgs.Empty);
                 break;
         }
     }
 
-    /// <summary>
-    /// サウンドビューアの操作一覧を表示する。
-    /// </summary>
+    /// <summary>同じキーの最終定義だけを使い、現在の割り当てをヘルプに表示する。</summary>
     private void ShowHelp()
     {
-        string titleKeys = string.Join(" / ", _bindings.Where(b => b.Command == "titles")
-            .Select(b => (b.Modifiers.HasFlag(ModifierKeys.Shift) ? "Shift+" : "") + (b.Modifiers.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") +
-                (b.Modifiers.HasFlag(ModifierKeys.Alt) ? "Alt+" : "") + b.InputKey));
-        MessageBox.Show(
-            "サウンドビューア 操作一覧:\n\n" +
-            "  [Space / F2] 再生 / 一時停止\n" +
-            "  [Enter] 選択した曲を再生\n" +
-            "  [F8] 演奏停止\n" +
-            "  [F3 / F4] 前の曲 / 次の曲\n" +
-            "  [F5] 全曲連続再生 (PLAY ALL) 切替\n" +
-            "  [F6] 1曲リピート (REPEAT) 切替\n" +
-            "  [F7] シャッフル (SHUFFLE) 切替\n" +
-            "  [F9] ループ回数切替 (∞ LOOP → 1 LOOP → 2 LOOP)\n" +
-            "  [F10] 5秒早送り (FF)\n" +
-            "  [F11] 音源レジスタ表示切替 (PORT 0 / 1)\n" +
-            "  [Esc / Q / F12] 閉じる (バックグラウンドでサウンドバー継続)\n\n" +
-            "その他の操作:\n" +
-            "  [↑ / ↓] 曲リストの選択移動\n" +
-            "  [1–8 / Shift + 1–8 / メータークリック] 表示中のチャンネルのマスク切替\n" +
-            "  [PgUp / PgDn] 曲リストのページ送り\n" +
-            "  [Shift + PgUp / PgDn] 鍵盤表示チャンネルのスクロール\n" +
-            "  [← / →] マルチトラック音源のサブソング切替\n" +
-            "  [BackSpace / Alt+↑] 親フォルダへ移動\n" +
-            (titleKeys.Length > 0 ? $"  [{titleKeys}] VGM の曲リストを曲名 / ファイル名で切替\n" : ""),
-            "サウンドビューア ヘルプ",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+        string keys = KeyBindingDisplay.ViewerHelp(_bindings, "music");
+        MessageBox.Show("サウンドビューア 操作一覧（INIの明示設定）:\n\n" + keys +
+            "\n\nメータークリック: チャンネル消音切替\n鍵盤ホイール: 表示チャンネル移動",
+            "サウンドビューア ヘルプ", MessageBoxButton.OK, MessageBoxImage.Information);
     }
+
     /// <summary>
     /// マウスで曲リストの選択が変わったら内部の選択位置に反映する。
     /// </summary>

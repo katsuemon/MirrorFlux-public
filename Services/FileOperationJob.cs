@@ -35,6 +35,10 @@ public sealed class FileOperationJob
     public string? Destination { get; }
     /// <summary>対象の項目数（マークした項目の数）。</summary>
     public int ItemCount { get; }
+    /// <summary>
+    /// ファイルごとの外部実行（ffmpeg の一括変換など）。ファイル操作とは別の順番待ちで動き、実行中でもコピー・移動・削除を止めない。
+    /// </summary>
+    public bool IsExternal { get; init; }
 
     public FileOperationJob(string kind, string source, string? destination, int itemCount)
     {
@@ -141,6 +145,23 @@ public sealed class FileOperationJob
                 if (string.Equals(_plan[i].Path, path, StringComparison.OrdinalIgnoreCase)) { _nextPlanIndex = i + 1; break; }
             }
         }
+    }
+
+    /// <summary>
+    /// 実行中のファイル操作があれば、1ファイルの処理を進み具合（処理中のファイル）として記録しながら work を行う。
+    /// コピー・移動・展開で共通。size が負なら path のファイルの大きさを使う（読めなければ0）。
+    /// </summary>
+    public static async Task<T> TrackFileAsync<T>(string path, long size, Func<FileOperationJob?, Task<T>> work)
+    {
+        var job = Current;
+        if (size < 0)
+        {
+            size = 0;
+            try { size = new FileInfo(path).Length; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        job?.BeginFile(path, size);
+        try { return await work(job); }
+        finally { job?.EndFile(); }
     }
 
     /// <summary>処理中のファイルに書いたバイト数を足す。</summary>

@@ -1,4 +1,3 @@
-using System;
 
 namespace MirrorFlux.Services.Vgm
 {
@@ -55,7 +54,7 @@ namespace MirrorFlux.Services.Vgm
         public TimeSpan TotalTime { get; set; }
         public TimeSpan LoopDuration { get; set; }
         public int LoopCount { get; set; }
-        public string FmCoreName { get; set; } = "—";
+        public string SoundCoreName { get; set; } = "—";
         public string ExtDeviceName { get; set; } = "—";
         public string Title { get; set; } = "";
         public string GameTitle { get; set; } = "";

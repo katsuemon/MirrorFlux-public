@@ -11,7 +11,7 @@ YM2608 / OPNA リズム
   （曲のフォルダーではありません）
 ・設定: INIへの追加指定は不要です。配置後に曲を開き直してください。
 ・未配置、読み取り不可、サイズ不正の場合はリズム6声だけが無音になります。
-  FM・SSG・ADPCM-Bは継続します。WAVファイルによる代用は行いません。
+  それ以外の音は鳴ります。WAVファイルは代わりに使えません。
 
 OPL4
 ・曲によっては yrw801.rom が必要です。
@@ -22,9 +22,10 @@ MDX / PDX
 ・PDXを必要とするMDXには、対応するPDXを利用者が用意してください。
 ・必要に応じて mf.ini の %pdxSearchPaths に検索先フォルダーを指定します。
 
-HEIC / HEIF画像
-・表示にはWindowsに対応画像コーデックがインストールされている必要があります。
-・AVC/H.264・HEVCのデコーダーは同梱しません。
+HEIC / HEIF / AVIF画像
+・HEIC/HEIFの多くは、WindowsのHEIF画像拡張機能とHEVCビデオ拡張機能が必要です。
+・AVIFにはWindowsのAV1ビデオ拡張機能とHEIF画像拡張機能が必要です。
+・これらの拡張機能は同梱していません。
 ・コーデックがない場合やファイルが非対応の場合は、画像ビューアに案内を表示します。
 
 この案内はデータの再配布許諾を与えるものではありません。
@@ -45,8 +46,8 @@ YM2608 / OPNA rhythm
   directly under it (not the song's folder)
 - Settings: nothing to add to the INI. Reopen the song after placing it.
 - If the ROM is missing, unreadable or the wrong size, only the six
-  rhythm voices are silent. FM, SSG and ADPCM-B keep playing.
-  WAV files are not used as a substitute.
+  rhythm voices are silent; the other sounds keep playing.
+  WAV files cannot be used as a substitute.
 
 OPL4
 - Some songs need yrw801.rom.
@@ -58,9 +59,11 @@ MDX / PDX
 - For MDX songs that need a PDX, provide the matching PDX yourself.
 - If needed, set search folders in %pdxSearchPaths in mf.ini.
 
-HEIC / HEIF images
-- Viewing them requires a matching image codec installed in Windows.
-- No AVC/H.264 or HEVC decoder is bundled.
+HEIC / HEIF / AVIF images
+- Most HEIC/HEIF images require Windows HEIF Image Extensions and
+  HEVC Video Extensions.
+- AVIF requires AV1 Video Extension and HEIF Image Extensions.
+  These extensions are not bundled.
 - If the codec is missing or the file is not supported, the image
   viewer shows a notice.
 

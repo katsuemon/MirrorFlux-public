@@ -25,7 +25,10 @@ public sealed record ConflictResolution(
 );
 
 /// <summary>
-/// 上書き確認ダイアログに出す競合の情報。アーカイブ内の項目など、コピー元の名前とサイズを別に指定できる。
+/// 上書き確認ダイアログに出す競合の情報。アーカイブ内の項目など、実在しないファイルは名前とサイズを別に指定できる。
+/// コピー先がアーカイブ内の項目のとき DestinationFile は名前だけの FileInfo（ディスク上にない）なので、
+/// サイズは CustomDestinationLength を使う。DestinationFile.Length を読むと FileNotFoundException になり、
+/// 確認ダイアログが出ずにアーカイブへの追加全体が失敗していた。
 /// </summary>
 public sealed record ConflictInfo(
     FileInfo SourceFile,
@@ -35,9 +38,12 @@ public sealed record ConflictInfo(
     string TimestampMessage,
     bool IsContentIdentical,
     string? CustomSourceName = null,
-    long? CustomSourceLength = null
+    long? CustomSourceLength = null,
+    long? CustomDestinationLength = null
 )
 {
     public string DisplaySourceName => CustomSourceName ?? SourceFile.Name;
     public long DisplaySourceLength => CustomSourceLength ?? (SourceFile.Exists ? SourceFile.Length : 0);
+    public string DisplayDestinationName => DestinationFile.Name;
+    public long DisplayDestinationLength => CustomDestinationLength ?? (DestinationFile.Exists ? DestinationFile.Length : 0);
 }

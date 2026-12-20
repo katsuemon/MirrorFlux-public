@@ -1,4 +1,3 @@
-using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -121,6 +120,29 @@ public class RetroDialogWindow : Window
                 Close();
             }
         }
+    }
+
+    /// <summary>
+    /// 選択肢の枠を、選択中なら選択背景（%theme_InteractionSelectionBackground）と下線（HighlightText）に、そうでなければ透明にする。
+    /// </summary>
+    protected static void ShowOptionSelected(Border option, bool selected)
+    {
+        if (selected)
+        {
+            option.SetResourceReference(Border.BackgroundProperty, "InteractionSelectionBackground");
+            option.SetResourceReference(Border.BorderBrushProperty, "HighlightText");
+        }
+        else
+        {
+            option.Background = Brushes.Transparent;
+            option.BorderBrush = Brushes.Transparent;
+        }
+    }
+
+    /// <summary>選択肢の並びのうち、selectedIndex 番目だけを選択中の見た目にする。</summary>
+    protected static void ShowOptionsSelected(IReadOnlyList<Border> options, int selectedIndex)
+    {
+        for (int i = 0; i < options.Count; i++) ShowOptionSelected(options[i], i == selectedIndex);
     }
 
     /// <summary>

@@ -18,7 +18,7 @@ internal static class VgmCommandDecoder
         if (!register) return new(op, p, 1);
         if (p > end - length) throw new InvalidDataException("VGMレジスタ命令が途中で切れています。");
         // 既定ではアドレスと値を1バイトずつ読み、命令ごとの形式に合わせて読み直す。
-        int type, instance = 0; uint port = 0, address = data[p + 1], value = length >= 3 ? data[p + 2] : 0u;
+        int type, instance; uint port = 0, address = data[p + 1], value = length >= 3 ? data[p + 2] : 0u;
         // 0x32: MSM5205。1バイトに番号・アドレス・値を詰めている。
         if (op == 0x32) { type = 44; instance = data[p + 1] >> 7; address = (uint)(data[p + 1] >> 4) & 7; value = (uint)(data[p + 1] & 15); }
         // 0x40〜0x44: Mikey・K007232・K005289・MSM5232・ICS2115。K005289は値の上位4ビットがアドレス側に入る。

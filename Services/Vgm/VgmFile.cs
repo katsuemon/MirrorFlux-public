@@ -1,4 +1,3 @@
-using System;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -37,9 +36,9 @@ namespace MirrorFlux.Services.Vgm
                 if (Ay8910Clock != 0) chips.Add(HasSecondAy8910 ? "AY-3-8910 x2" : "AY-3-8910");
                 if (GameBoyClock != 0) chips.Add("Game Boy DMG");
                 if (NesApuClock != 0) chips.Add("NES APU");
-                if (C140Clock != 0) chips.Add("Namco C140");
+                if (C140Clock != 0) chips.Add(HasSecondC140 ? "Namco C140 x2" : "Namco C140");
                 if (C352Clock != 0) chips.Add("Namco C352");
-                if (K054539Clock != 0) chips.Add("K054539");
+                if (K054539Clock != 0) chips.Add(HasSecondK054539 ? "K054539 x2" : "K054539");
                 if (K053260Clock != 0) chips.Add("K053260");
                 if (K051649Clock != 0) chips.Add("K051649");
                 if (Es550xClock != 0) chips.Add((Es550xClock & 0x80000000) != 0 ? "ES5506" : "ES5505");
@@ -102,8 +101,12 @@ namespace MirrorFlux.Services.Vgm
         public uint Es5503Clock { get; private set; }
         public uint K051649Clock { get; private set; }
         public uint K054539Clock { get; private set; }
+        /// <summary>??????30???????????K054539?2??????Mystic Warriors ????</summary>
+        public bool HasSecondK054539 => (K054539Clock & 0x40000000) != 0;
         public uint C140Clock { get; private set; }
         public byte C140Type { get; private set; }
+        /// <summary>??????30???????????C140?2????</summary>
+        public bool HasSecondC140 => (C140Clock & 0x40000000) != 0;
         public uint K053260Clock { get; private set; }
         public uint C352Clock { get; private set; }
         public byte C352ClockDivider { get; private set; }

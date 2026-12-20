@@ -26,8 +26,8 @@
               <ColumnDefinition Width="12" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="LblSource" Grid.Column="0" Text="コピー元" Foreground="{DynamicResource MutedText}" FontSize="13" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text=":" Foreground="{DynamicResource MutedText}" FontSize="13" VerticalAlignment="Center" />
+            <TextBlock x:Name="LblSource" Grid.Column="0" Text="コピー元" Foreground="{DynamicResource DialogLabelText}" FontSize="13" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text=":" Foreground="{DynamicResource DialogLabelText}" FontSize="13" VerticalAlignment="Center" />
             <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" FontSize="13" VerticalAlignment="Center">
               <Run x:Name="TxtSource" Text="autoexec.bat" Foreground="{DynamicResource HighlightText}" />
             </TextBlock>
@@ -40,8 +40,8 @@
               <ColumnDefinition Width="12" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="LblDest" Grid.Column="0" Text="コピー先" Foreground="{DynamicResource MutedText}" FontSize="13" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text=":" Foreground="{DynamicResource MutedText}" FontSize="13" VerticalAlignment="Center" />
+            <TextBlock x:Name="LblDest" Grid.Column="0" Text="コピー先" Foreground="{DynamicResource DialogLabelText}" FontSize="13" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text=":" Foreground="{DynamicResource DialogLabelText}" FontSize="13" VerticalAlignment="Center" />
             <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" FontSize="13" VerticalAlignment="Center">
               <Run x:Name="TxtDest" Text="autoexec.bat" Foreground="{DynamicResource HighlightText}" />
             </TextBlock>
@@ -54,8 +54,8 @@
               <ColumnDefinition Width="12" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="判定情報" Foreground="{DynamicResource MutedText}" FontSize="13" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text=":" Foreground="{DynamicResource MutedText}" FontSize="13" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="0" Text="判定情報" Foreground="{DynamicResource DialogLabelText}" FontSize="13" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text=":" Foreground="{DynamicResource DialogLabelText}" FontSize="13" VerticalAlignment="Center" />
             <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" FontSize="13" VerticalAlignment="Center">
               <Run Text="[" Foreground="{DynamicResource MutedText}" />
               <Run x:Name="TxtStatus" Text="完全一致" Foreground="{DynamicResource HighlightText}" FontWeight="SemiBold" />
@@ -71,20 +71,8 @@
         <!-- 区切り線。 -->
         <Border Height="1" Background="{DynamicResource DarkPurpleHighlight}" Margin="0,2,0,6" SnapsToDevicePixels="True" />
 
-        <!-- 処理方法の選択肢。Tagの値でどの処理かを区別する。 -->
+        <!-- 処理方法の選択肢。Tagの値でどの処理かを区別する。先頭の「更新」が初期選択。 -->
         <StackPanel x:Name="OptionsPanel" Margin="0,0,0,4">
-          <!-- O：強制上書き。 -->
-          <Border x:Name="OptionO" Tag="Overwrite" Height="22" Padding="6,0" BorderThickness="0,0,0,1.5" BorderBrush="Transparent" Cursor="Hand" MouseLeftButtonDown="Option_MouseLeftButtonDown" MouseEnter="Option_MouseEnter" SnapsToDevicePixels="True">
-            <Grid VerticalAlignment="Center">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="24" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="O" Foreground="{DynamicResource AccentText}" FontWeight="Bold" FontSize="13" />
-              <TextBlock x:Name="TxtOptionO" Grid.Column="1" Text="強制上書き (上書きコピー)" Foreground="{DynamicResource PaneText}" FontSize="13" />
-            </Grid>
-          </Border>
-
           <!-- U：コピー元が新しいときだけ更新。 -->
           <Border x:Name="OptionU" Tag="Update" Height="22" Padding="6,0" BorderThickness="0,0,0,1.5" BorderBrush="Transparent" Cursor="Hand" MouseLeftButtonDown="Option_MouseLeftButtonDown" MouseEnter="Option_MouseEnter" SnapsToDevicePixels="True">
             <Grid VerticalAlignment="Center">
@@ -94,6 +82,18 @@
               </Grid.ColumnDefinitions>
               <TextBlock Grid.Column="0" Text="U" Foreground="{DynamicResource AccentText}" FontWeight="Bold" FontSize="13" />
               <TextBlock x:Name="TxtOptionU" Grid.Column="1" Text="更新 (コピー元が新しい場合のみ)" Foreground="{DynamicResource PaneText}" FontSize="13" />
+            </Grid>
+          </Border>
+
+          <!-- O：強制上書き。 -->
+          <Border x:Name="OptionO" Tag="Overwrite" Height="22" Padding="6,0" BorderThickness="0,0,0,1.5" BorderBrush="Transparent" Cursor="Hand" MouseLeftButtonDown="Option_MouseLeftButtonDown" MouseEnter="Option_MouseEnter" SnapsToDevicePixels="True">
+            <Grid VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="24" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="O" Foreground="{DynamicResource AccentText}" FontWeight="Bold" FontSize="13" />
+              <TextBlock x:Name="TxtOptionO" Grid.Column="1" Text="強制上書き (上書きコピー)" Foreground="{DynamicResource PaneText}" FontSize="13" />
             </Grid>
           </Border>
 

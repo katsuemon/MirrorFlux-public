@@ -35,12 +35,28 @@ public sealed class PaneDirectoryMonitor : IDisposable
         {
             _watcher = new FileSystemWatcher(_pane.CurrentPath) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite };
             _watcher.Changed += Changed; _watcher.Created += Changed; _watcher.Deleted += Changed;
-            _watcher.Renamed += (_, _) => Schedule(); _watcher.Error += (_, _) => Schedule();
+            // 監視のエラー（スリープ復帰後のネットワークの切断・取り外し・通知のあふれ）では Windows が監視を止めるので、作り直してから更新する。
+            _watcher.Renamed += (_, _) => Schedule(); _watcher.Error += (_, _) => RestartLater();
             _watcher.EnableRaisingEvents = true;
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { }
     }
     private void Changed(object sender, FileSystemEventArgs e) => Schedule();
+    /// <summary>監視を作り直し、一覧の更新を予約する。スリープから復帰したときにも呼ぶ。</summary>
+    public void Restart()
+    {
+        if (_disposed) return;
+        Watch();
+        Schedule();
+    }
+    /// <summary>監視のスレッドから呼ばれたとき、UIスレッドで作り直す。</summary>
+    private void RestartLater()
+    {
+        if (_disposed || _dispatcher.HasShutdownStarted) return;
+        _dispatcher.BeginInvoke(Restart);
+    }
+    /// <summary>今の監視（テスト用）。</summary>
+    internal FileSystemWatcher? Watcher => _watcher;
     /// <summary>
     /// 更新を予約する。続けて変化があればタイマーをやり直し、まとめて1回だけ更新する。
     /// </summary>

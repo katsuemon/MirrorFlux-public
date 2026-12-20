@@ -132,14 +132,20 @@ internal static class FileOperationQueueRegression
         check(IniKeyParser.TryParseLine(">KEY_ESC    ---- &opcancel;", out var item) && item!.Key == Key.Escape && item.Command == AppCommand.OperationCancel &&
               IniKeyParser.TryParseLine(IniKeyParser.FormatLine(item), out var again) && again!.Command == AppCommand.OperationCancel,
             "opcancel parses and round trips");
-        check(new KeyBindingService().TryResolve(Key.Escape, ModifierKeys.None, out var resolved) && resolved.Command == AppCommand.OperationCancel,
-            "Esc cancels file operations by default");
-        string template = File.ReadAllText(Path.GetFullPath("mf.default.ini"));
-        check(template.Contains(">KEY_ESC    ---- &opcancel;", StringComparison.Ordinal), "Default INI binds Esc to opcancel");
+        // 既定INIの[keys.file]を読み込むと、Escが中止に割り当たる。
+        string templatePath = Path.Combine(root, "opcancel-default.ini");
+        File.Copy(Path.GetFullPath("mf.default.ini"), templatePath, overwrite: true);
+        var service = new KeyBindingService();
+        service.ApplyBindings(new SettingsStore(templatePath).Load().Settings.KeyBindings);
+        check(service.TryResolve(Key.Escape, ModifierKeys.None, out var resolved) && resolved.Command == AppCommand.OperationCancel,
+            "Esc cancels file operations with the default INI");
+        check(System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(templatePath), @"^>KEY_ESC\s+----\s+&opcancel;", System.Text.RegularExpressions.RegexOptions.Multiline),
+            "Default INI binds Esc to opcancel");
+        // INIに書かれていないキーは補わない（明示設定のみ）。
         string path = Path.Combine(root, "opcancel-old.ini");
         File.WriteAllText(path, "[keys.file]\n>KEY_C ---- &filecopy;\n");
         var loaded = new SettingsStore(path).Load().Settings;
-        check(loaded.KeyBindings.Any(b => b.Key == Key.Escape && b.Command == AppCommand.OperationCancel),
-            "An older INI without opcancel gets Esc for cancelling");
+        check(!loaded.KeyBindings.Any(b => b.Key == Key.Escape),
+            "An INI without opcancel does not gain Esc");
     }
 }

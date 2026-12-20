@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using MirrorFlux.Controls;
 using MirrorFlux.Models;
+using MirrorFlux.Services;
 using MirrorFlux.Input;
 
 namespace MirrorFlux;
@@ -46,8 +47,8 @@ public partial class CopyConflictDialog : RetroDialogWindow
         TxtStatus.Text = info.StatusMessage;
         TxtSize.Text = info.SizeMessage;
         TxtTime.Text = info.TimestampMessage;
-        TxtSource.Text = $"{info.DisplaySourceName} ({FileEntry.FormatFileSize(info.DisplaySourceLength)})";
-        TxtDest.Text = $"{info.DestinationFile.Name} ({FileEntry.FormatFileSize(info.DestinationFile.Length)})";
+        TxtSource.Text = $"{ScreenText.Compose(info.DisplaySourceName)} ({FileEntry.FormatFileSize(info.DisplaySourceLength)})";
+        TxtDest.Text = $"{ScreenText.Compose(info.DisplayDestinationName)} ({FileEntry.FormatFileSize(info.DisplayDestinationLength)})";
 
         // 内容が同一なら判定結果を強調色にする。
         if (info.IsContentIdentical)
@@ -61,12 +62,12 @@ public partial class CopyConflictDialog : RetroDialogWindow
     }
 
     /// <summary>
-    /// 選択肢を上から順に登録し、先頭を選択した状態で表示する。
+    /// 選択肢を上から順に登録し、先頭の「更新（コピー元が新しい場合のみ）」を選択した状態で表示する。
     /// </summary>
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        _options.Add(OptionO);
         _options.Add(OptionU);
+        _options.Add(OptionO);
         _options.Add(OptionR);
         _options.Add(OptionN);
         _options.Add(OptionA);
@@ -76,29 +77,10 @@ public partial class CopyConflictDialog : RetroDialogWindow
         Focus();
     }
 
-    private static readonly Brush SelectedBg = new SolidColorBrush(Color.FromRgb(0x20, 0x2A, 0x48));
-
     /// <summary>
     /// 選択中の選択肢だけに背景と下線を付ける。
     /// </summary>
-    private void UpdateSelectionHighlight()
-    {
-        var highlightBrush = (Brush)FindResource("HighlightText");
-        for (int i = 0; i < _options.Count; i++)
-        {
-            var opt = _options[i];
-            if (i == _selectedIndex)
-            {
-                opt.Background = SelectedBg;
-                opt.BorderBrush = highlightBrush;
-            }
-            else
-            {
-                opt.Background = Brushes.Transparent;
-                opt.BorderBrush = Brushes.Transparent;
-            }
-        }
-    }
+    private void UpdateSelectionHighlight() => ShowOptionsSelected(_options, _selectedIndex);
 
     /// <summary>
     /// 選択肢の頭文字キーで処理を決め、上下キーで選択を移し、Enterで選択中の処理を実行する。
@@ -122,31 +104,13 @@ public partial class CopyConflictDialog : RetroDialogWindow
         switch (key)
         {
             // 頭文字キーで処理を決める。Shift付きなら以降すべてに適用する。
-            case Key.O:
-                ChooseAction(ConflictAction.Overwrite, isShift);
-                e.Handled = true;
-                break;
-            case Key.U:
-                ChooseAction(ConflictAction.Update, isShift);
-                e.Handled = true;
-                break;
-            case Key.R:
-                StartRename();
-                e.Handled = true;
-                break;
-            case Key.N:
-                ChooseAction(ConflictAction.Skip, isShift);
-                e.Handled = true;
-                break;
-            case Key.A:
-                ChooseAction(ConflictAction.AutoRename, isShift);
-                e.Handled = true;
-                break;
+            case Key.O: ExecuteOption("Overwrite", isShift); e.Handled = true; break;
+            case Key.U: ExecuteOption("Update", isShift); e.Handled = true; break;
+            case Key.R: ExecuteOption("Rename", isShift); e.Handled = true; break;
+            case Key.N: ExecuteOption("Skip", isShift); e.Handled = true; break;
+            case Key.A: ExecuteOption("AutoRename", isShift); e.Handled = true; break;
             case Key.C:
-            case Key.Escape:
-                ChooseAction(ConflictAction.Cancel, false);
-                e.Handled = true;
-                break;
+            case Key.Escape: ExecuteOption("Cancel", isShift); e.Handled = true; break;
 
             // 上下キーで選択を循環させる。
             case Key.Up:
@@ -162,41 +126,26 @@ public partial class CopyConflictDialog : RetroDialogWindow
                 break;
 
             case Key.Enter:
-                ExecuteCurrentSelected(isShift);
+                if (_selectedIndex >= 0 && _selectedIndex < _options.Count)
+                    ExecuteOption(_options[_selectedIndex].Tag?.ToString(), isShift);
                 e.Handled = true;
                 break;
         }
     }
 
     /// <summary>
-    /// 選択中の選択肢のTagに応じた処理を実行する。
+    /// 選択肢のTag（頭文字キー・Enter・クリックで共通）に応じた処理を実行する。中止は「以降すべて」にしない。
     /// </summary>
-    private void ExecuteCurrentSelected(bool isShift)
+    private void ExecuteOption(string? tag, bool isShift)
     {
-        if (_selectedIndex >= 0 && _selectedIndex < _options.Count)
+        switch (tag)
         {
-            var tag = _options[_selectedIndex].Tag?.ToString();
-            switch (tag)
-            {
-                case "Overwrite":
-                    ChooseAction(ConflictAction.Overwrite, isShift);
-                    break;
-                case "Update":
-                    ChooseAction(ConflictAction.Update, isShift);
-                    break;
-                case "Rename":
-                    StartRename();
-                    break;
-                case "Skip":
-                    ChooseAction(ConflictAction.Skip, isShift);
-                    break;
-                case "AutoRename":
-                    ChooseAction(ConflictAction.AutoRename, isShift);
-                    break;
-                case "Cancel":
-                    ChooseAction(ConflictAction.Cancel, false);
-                    break;
-            }
+            case "Overwrite": ChooseAction(ConflictAction.Overwrite, isShift); break;
+            case "Update": ChooseAction(ConflictAction.Update, isShift); break;
+            case "Rename": StartRename(); break;
+            case "Skip": ChooseAction(ConflictAction.Skip, isShift); break;
+            case "AutoRename": ChooseAction(ConflictAction.AutoRename, isShift); break;
+            case "Cancel": ChooseAction(ConflictAction.Cancel, false); break;
         }
     }
 
@@ -206,31 +155,7 @@ public partial class CopyConflictDialog : RetroDialogWindow
     private void Option_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is Border border)
-        {
-            var isShift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-            var tag = border.Tag?.ToString();
-            switch (tag)
-            {
-                case "Overwrite":
-                    ChooseAction(ConflictAction.Overwrite, isShift);
-                    break;
-                case "Update":
-                    ChooseAction(ConflictAction.Update, isShift);
-                    break;
-                case "Rename":
-                    StartRename();
-                    break;
-                case "Skip":
-                    ChooseAction(ConflictAction.Skip, isShift);
-                    break;
-                case "AutoRename":
-                    ChooseAction(ConflictAction.AutoRename, isShift);
-                    break;
-                case "Cancel":
-                    ChooseAction(ConflictAction.Cancel, false);
-                    break;
-            }
-        }
+            ExecuteOption(border.Tag?.ToString(), (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
     }
 
     /// <summary>

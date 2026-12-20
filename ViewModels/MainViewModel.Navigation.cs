@@ -1,14 +1,7 @@
-using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
-using MirrorFlux.Input;
 using MirrorFlux.Models;
 using MirrorFlux.Services;
-using MirrorFlux.Services.Music;
 
 namespace MirrorFlux.ViewModels;
 
@@ -20,28 +13,32 @@ public sealed partial class MainViewModel
     private const int VisibleRows = 18;
 
     /// <summary>
+    /// 親フォルダーの項目なら一つ上へ戻り、フォルダーならその中へ移動して true を返す。ファイルなら何もせず false。
+    /// </summary>
+    private async Task<bool> TryEnterFolderAsync(FileEntry selected)
+    {
+        if (selected.IsParent)
+        {
+            await GoParentAsync();
+            return true;
+        }
+        if (selected.IsDirectory)
+        {
+            AddLog($"フォルダ移動: {selected.FullPath}", "ACT");
+            await LoadPaneAsync(ActivePane, selected.FullPath);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// 選択中の項目を開く。フォルダーとアーカイブは中へ移動し、ファイルは選択したことを表示する。
     /// </summary>
     private async Task OpenSelectedAsync()
     {
         var selected = ActivePane.SelectedItem;
-        if (selected is null)
+        if (selected is null || await TryEnterFolderAsync(selected))
         {
-            return;
-        }
-
-        // 親フォルダーの項目なら一つ上へ戻る。
-        if (selected.IsParent)
-        {
-            await GoParentAsync();
-            return;
-        }
-
-        // フォルダーならその中へ移動する。
-        if (selected.IsDirectory)
-        {
-            AddLog($"フォルダ移動: {selected.FullPath}", "ACT");
-            await LoadPaneAsync(ActivePane, selected.FullPath);
             return;
         }
 

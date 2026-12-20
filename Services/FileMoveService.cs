@@ -243,12 +243,8 @@ private enum MoveOutcome
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var job = FileOperationJob.Current;
-        long size = 0;
-        try { size = new FileInfo(sourceFilePath).Length; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        job?.BeginFile(sourceFilePath, size);
-        try { return await MoveFileCoreAsync(sourceFilePath, destFilePath, conflictResolver, context, logAction, cancellationToken); }
-        finally { job?.EndFile(); }
+        return await FileOperationJob.TrackFileAsync(sourceFilePath, -1, _ =>
+            MoveFileCoreAsync(sourceFilePath, destFilePath, conflictResolver, context, logAction, cancellationToken));
     }
 
     /// <summary>

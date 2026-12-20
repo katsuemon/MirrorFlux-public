@@ -2,7 +2,7 @@
   "compiler": "LLVM-MinGW 20261020 UCRT x86_64 / clang 23.1.4",
   "architecture": "x86_64-windows",
   "files": {
-    "mf_ymfm.dll": "56ec19bf6d6c4cbe49251554b0d4acc3a76f7a95f8e9cfd7db03b7d4ca383e10",
-    "source.zip": "6af027e9eb47e367771b2d89dea65b7ade9ce08d57c7523782a98f2f85f16535"
+    "mf_ymfm.dll": "80c00c1c8f505de3ea439b554b798aa5886d35d506192a714cdaf2e8b3927f96",
+    "source.zip": "19d0cebf4e331af011475772b478de29e86043e9b6e8281371ff78dff83007a0"
   }
 }

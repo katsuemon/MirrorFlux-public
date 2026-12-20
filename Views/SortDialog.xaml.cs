@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,7 +13,6 @@ namespace MirrorFlux;
 /// </summary>
 public partial class SortDialog : RetroDialogWindow
 {
-    private static readonly Brush SelectedBg = new SolidColorBrush(Color.FromRgb(0x20, 0x2A, 0x48));
     private readonly List<Border> _options = [];
     private int _selectedIndex;
 
@@ -104,24 +102,7 @@ public partial class SortDialog : RetroDialogWindow
     /// <summary>
     /// 選択中の選択肢だけに背景と下線を付ける。
     /// </summary>
-    private void UpdateSelectionHighlight()
-    {
-        var highlightBrush = (Brush)FindResource("HighlightText");
-        for (int i = 0; i < _options.Count; i++)
-        {
-            var opt = _options[i];
-            if (i == _selectedIndex)
-            {
-                opt.Background = SelectedBg;
-                opt.BorderBrush = highlightBrush;
-            }
-            else
-            {
-                opt.Background = Brushes.Transparent;
-                opt.BorderBrush = Brushes.Transparent;
-            }
-        }
-    }
+    private void UpdateSelectionHighlight() => ShowOptionsSelected(_options, _selectedIndex);
 
     /// <summary>
     /// 矢印キーとTabで選択を移し、Enterか各選択肢の頭文字キーで決定する。F/Spaceでフォルダー優先を切り替える。

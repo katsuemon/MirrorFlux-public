@@ -47,13 +47,16 @@ public static class ViewerSyntaxService
         try
         {
             // 構文フォルダーに利用者の定義があればそれを読む。DTD は禁止し、大きさも制限する。
-            string directory = Environment.ExpandEnvironmentVariables(settings.TVSyntaxPath);
-            if (!Path.IsPathRooted(directory)) directory = Path.Combine(SettingsStore.AppDirectory, directory);
-            string custom = Path.Combine(directory, syntax + ".xshd");
-            if (File.Exists(custom))
+            if (!string.IsNullOrWhiteSpace(settings.TVSyntaxPath))
             {
-                using var reader = XmlReader.Create(custom, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 1024 * 1024 });
-                editor.SyntaxHighlighting = HighlightingLoader.Load(reader, HighlightingManager.Instance); return;
+                string directory = Environment.ExpandEnvironmentVariables(settings.TVSyntaxPath);
+                if (!Path.IsPathRooted(directory)) directory = Path.Combine(SettingsStore.AppDirectory, directory);
+                string custom = Path.Combine(directory, syntax + ".xshd");
+                if (File.Exists(custom))
+                {
+                    using var reader = XmlReader.Create(custom, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 1024 * 1024 });
+                    editor.SyntaxHighlighting = HighlightingLoader.Load(reader, HighlightingManager.Instance); return;
+                }
             }
             // 内蔵の定義を探す。INI とシナリオはアプリ、それ以外は AvalonEdit の埋め込みリソースにある。
             string? resource = syntax switch { "scenario" => "scenario.xshd", "ini" => "ini.xshd", "json" => "Json.xshd", "xml" => "XML-Mode.xshd", "csharp" => "CSharp-Mode.xshd", "cpp" or "c" => "CPP-Mode.xshd", _ => null };

@@ -2,7 +2,8 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:MirrorFlux.Services"
-             StartupUri="Views/MainWindow.xaml">
+             StartupUri="Views/MainWindow.xaml"
+             ShutdownMode="OnMainWindowClose">
   <!-- アプリ全体で共有する色・スタイルの定義。各色はINIのテーマ設定で上書きできる。 -->
   <Application.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -31,6 +32,7 @@
     <SolidColorBrush x:Key="InteractionSelectionBackground" Color="#202A48" />
     <SolidColorBrush x:Key="DialogBackground" Color="#000000" />
     <SolidColorBrush x:Key="DialogInsetBackground" Color="#181831" />
+    <SolidColorBrush x:Key="DialogLabelText" Color="#AAB6FF" />
     <SolidColorBrush x:Key="ErrorText" Color="#FF8888" />
     <SolidColorBrush x:Key="ViewerBlack" Color="#000000" />
     <SolidColorBrush x:Key="ViewerWhite" Color="#FFFFFF" />
@@ -119,6 +121,27 @@
         </Setter.Value>
       </Setter>
     </Style>
+
+    <!-- 画像・PDFビューアの背景切替で使う市松模様（透過部分の確認用）。 -->
+    <DrawingBrush x:Key="CheckerboardBrush" Viewport="0,0,16,16" ViewportUnits="Absolute" TileMode="Tile">
+      <DrawingBrush.Drawing>
+        <DrawingGroup>
+          <GeometryDrawing Brush="{DynamicResource ViewerChromeBackground}">
+            <GeometryDrawing.Geometry>
+              <RectangleGeometry Rect="0,0,16,16" />
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+          <GeometryDrawing Brush="{DynamicResource ViewerChromeBorder}">
+            <GeometryDrawing.Geometry>
+              <GeometryGroup>
+                <RectangleGeometry Rect="0,0,8,8" />
+                <RectangleGeometry Rect="8,8,8,8" />
+              </GeometryGroup>
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+        </DrawingGroup>
+      </DrawingBrush.Drawing>
+    </DrawingBrush>
 
     <!-- ダイアログの入力欄の共通スタイル。 -->
     <Style x:Key="RetroDialogTextBoxStyle" TargetType="TextBox">

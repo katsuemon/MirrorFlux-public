@@ -119,7 +119,6 @@ public sealed class MxdrvCore
         public ushort ChannelEnable = 0x01ff;
         public ushort ChannelMask;
         public readonly ushort[] FadeoutSpeed = new ushort[2];
-        public ushort FadeoutCounter;
         public int VoiceTableOffset;
         public int PdxTableOffset;
         public byte HasMdx;
@@ -208,70 +207,11 @@ public sealed class MxdrvCore
 
         // FM 0〜7 と PCM（トラック9）の状態を初期化する。
         for (int i = 0; i < 9; i++)
-        {
-            var ch = _channelsFm[i];
-            ch.ChannelNumber = i < 8 ? (byte)i : (byte)0x80;
-            ch.Volume = 8;
-            ch.LastVolume = 0xff;
-            ch.PanFlCon = i < 8 ? (byte)0xc0 : (byte)0x10;
-            ch.QValue = 8;
-            ch.StepLength = 1;
-            ch.GateLength = 0;
-            ch.KeyonSlotMask = 0;
-            ch.Flags16 = 0;
-            ch.Flags17 = 0;
-            ch.Detune = 0;
-            ch.BendDelta = 0;
-            ch.BendOffset = 0;
-            ch.KeyDelay = 0;
-            ch.KeyDelayCounter = 0;
-            ch.CurrentNote = null;
-            ch.CurrentVoice = 0;
-
-            if (i < trackCount)
-            {
-                int trkRel = ReadBigWord(_mdxData, baseOffset + 2 + i * 2);
-                ch.Ptr = baseOffset + trkRel;
-            }
-            else
-            {
-                ch.Ptr = 0;
-            }
-        }
+            InitTrack(_channelsFm[i], i, i < 8 ? (byte)i : (byte)0x80, i < 8 ? (byte)0xc0 : (byte)0x10, trackCount, baseOffset);
 
         // PCM8 の追加の7トラック（トラック10〜16）を初期化する。
         for (int i = 0; i < 7; i++)
-        {
-            var ch = _channelsPcm[i];
-            ch.ChannelNumber = (byte)((i + 9) & 0x07 | 0x80);
-            ch.Volume = 8;
-            ch.LastVolume = 0xff;
-            ch.PanFlCon = 0x10;
-            ch.QValue = 8;
-            ch.StepLength = 1;
-            ch.GateLength = 0;
-            ch.KeyonSlotMask = 0;
-            ch.Flags16 = 0;
-            ch.Flags17 = 0;
-            ch.Detune = 0;
-            ch.BendDelta = 0;
-            ch.BendOffset = 0;
-            ch.KeyDelay = 0;
-            ch.KeyDelayCounter = 0;
-            ch.CurrentNote = null;
-            ch.CurrentVoice = 0;
-
-            int trackIdx = i + 9;
-            if (trackIdx < trackCount)
-            {
-                int trkRel = ReadBigWord(_mdxData, baseOffset + 2 + trackIdx * 2);
-                ch.Ptr = baseOffset + trkRel;
-            }
-            else
-            {
-                ch.Ptr = 0;
-            }
-        }
+            InitTrack(_channelsPcm[i], i + 9, (byte)((i + 9) & 0x07 | 0x80), 0x10, trackCount, baseOffset);
 
         // YM2151 のレジスタを初期化する。テンポの既定値は200で、タイマー B を動かし始める。
         WriteOpm(0x01, 0x00);
@@ -310,6 +250,32 @@ public sealed class MxdrvCore
     /// ビッグエンディアンの16ビット値を読む。
     /// 範囲外なら0を返す。
     /// </summary>
+    /// <summary>
+    /// 1トラック分の演奏状態を初期値にし、曲データのトラック表から開始位置を設定する。
+    /// track が曲のトラック数以上なら鳴らさない（位置0）。FM と PCM8 の追加トラックで共通。
+    /// </summary>
+    private void InitTrack(ChannelWork ch, int track, byte channelNumber, byte panFlCon, int trackCount, int baseOffset)
+    {
+        ch.ChannelNumber = channelNumber;
+        ch.Volume = 8;
+        ch.LastVolume = 0xff;
+        ch.PanFlCon = panFlCon;
+        ch.QValue = 8;
+        ch.StepLength = 1;
+        ch.GateLength = 0;
+        ch.KeyonSlotMask = 0;
+        ch.Flags16 = 0;
+        ch.Flags17 = 0;
+        ch.Detune = 0;
+        ch.BendDelta = 0;
+        ch.BendOffset = 0;
+        ch.KeyDelay = 0;
+        ch.KeyDelayCounter = 0;
+        ch.CurrentNote = null;
+        ch.CurrentVoice = 0;
+        ch.Ptr = track < trackCount ? baseOffset + ReadBigWord(_mdxData, baseOffset + 2 + track * 2) : 0;
+    }
+
     private static ushort ReadBigWord(byte[] data, int offset)
     {
         if (offset + 1 >= data.Length) return 0;
@@ -419,27 +385,13 @@ public sealed class MxdrvCore
             ch.BendOffset += ch.BendDelta;
         }
 
-        // LFO の開始遅延。遅延が終わったら LFO を初期位置から始める。
+        // LFO の開始遅延（MD）。キーオンの遅延中は LFO を止め、MD の遅延を数え終えたら LFO を初期位置から始める。
         if (ch.LfoDelay != 0)
         {
             if (ch.KeyDelayCounter != 0) return;
-            if (ch.KeyDelayCounter == 0 && ch.LfoDelayCounter != 0)
+            if (ch.LfoDelayCounter != 0)
             {
-                if (--ch.LfoDelayCounter == 0)
-                {
-                    if ((ch.Flags16 & 0x20) != 0)
-                    {
-                        ch.PitchLfoCounter = ch.PitchLfoCookedLen;
-                        ch.PitchLfoDelta = ch.PitchLfoDeltaStart;
-                        ch.PitchLfoOffset = ch.PitchLfoOffsetStart;
-                    }
-                    if ((ch.Flags16 & 0x40) != 0)
-                    {
-                        ch.VolLfoCounter = ch.VolLfoLen;
-                        ch.VolLfoDelta = ch.VolLfoDeltaStart;
-                        ch.VolLfoOffset = ch.VolLfoCookedDelta;
-                    }
-                }
+                L001094(ch);
                 return;
             }
         }
@@ -522,6 +474,24 @@ public sealed class MxdrvCore
                     break;
                 default: break;
             }
+        }
+    }
+
+    /// <summary>L001094: MD の遅延を1つ数え、尽きたらピッチ・音量 LFO を初期位置に戻す（L001562 と L0015d0）。</summary>
+    private static void L001094(ChannelWork ch)
+    {
+        if (--ch.LfoDelayCounter != 0) return;
+        if ((ch.Flags16 & 0x20) != 0)
+        {
+            ch.PitchLfoCounter = ch.PitchLfoCookedLen;
+            ch.PitchLfoDelta = ch.PitchLfoDeltaStart;
+            ch.PitchLfoOffset = ch.PitchLfoOffsetStart;
+        }
+        if ((ch.Flags16 & 0x40) != 0)
+        {
+            ch.VolLfoCounter = ch.VolLfoLen;
+            ch.VolLfoDelta = ch.VolLfoDeltaStart;
+            ch.VolLfoOffset = ch.VolLfoCookedDelta;
         }
     }
 
@@ -633,7 +603,8 @@ public sealed class MxdrvCore
             ch.KeyDelayCounter = ch.KeyDelay;
 
             byte dur = _mdxData[ch.Ptr++];
-            // ゲートは q が負なら長さから引き、正なら長さ×q/8 にする。
+            // ゲートは q が負なら長さから引き、正なら長さ×q/8 にする（L0011dc）。
+            // MXDRV は長さで頭打ちにしないため、q が8を超えるとゲートが音長より長くなり、次の音までキーオフせずにつながる。
             int gate;
             if ((sbyte)ch.QValue < 0)
             {
@@ -643,10 +614,10 @@ public sealed class MxdrvCore
             }
             else
             {
-                gate = (dur * ch.QValue >> 3) + 1;
+                gate = (((dur * ch.QValue) & 0xffff) >> 3) + 1;
             }
 
-            ch.GateLength = (byte)Math.Clamp(gate, 1, dur + 1);
+            ch.GateLength = unchecked((byte)gate);
             ch.StepLength = (byte)(dur + 1);
             return;
         }
@@ -881,16 +852,16 @@ public sealed class MxdrvCore
                 }
                 break;
 
-            // MP ピッチ LFO。0x80 で止め、0x81 で再開し、それ以外は波形・周期・振幅を設定する。
+            // MP ピッチ LFO。ビット7が立っていれば、ビット0が0なら止め、1なら再開する（$80/$81 以外も同じ）。それ以外は波形・周期・振幅を設定する。
             // MXDRV データ資料は $80 を MPON、$81 を MPOF と書いているが、MXDRV 本体（L0014fc）は $80 で止めるので本体に合わせる。
             case 0xec:
                 byte pMode = _mdxData[ch.Ptr++];
-                if (pMode == 0x80)
+                if (pMode >= 0x80 && (pMode & 1) == 0)
                 {
                     ch.Flags16 &= 0xdf;
                     ch.PitchLfoOffset = 0;
                 }
-                else if (pMode == 0x81)
+                else if (pMode >= 0x80)
                 {
                     ch.Flags16 |= 0x20;
                     ch.PitchLfoCounter = ch.PitchLfoCookedLen;
@@ -916,16 +887,16 @@ public sealed class MxdrvCore
                 }
                 break;
 
-            // MA 音量 LFO。0x80 で止め、0x81 で再開し、それ以外は波形・周期・振幅を設定する。
+            // MA 音量 LFO。ビット7が立っていれば、ビット0が0なら止め、1なら再開する（L0015e4）。それ以外は波形・周期・振幅を設定する。
             // 資料の MAON/MAOF の割り当ても MXDRV 本体と逆なので、本体に合わせる。
             case 0xeb:
                 byte vMode = _mdxData[ch.Ptr++];
-                if (vMode == 0x80)
+                if (vMode >= 0x80 && (vMode & 1) == 0)
                 {
                     ch.Flags16 &= 0xbf;
                     ch.VolLfoOffset = 0;
                 }
-                else if (vMode == 0x81)
+                else if (vMode >= 0x80)
                 {
                     ch.Flags16 |= 0x40;
                     ch.VolLfoCounter = ch.VolLfoLen;
@@ -949,12 +920,13 @@ public sealed class MxdrvCore
                 }
                 break;
 
-            // MH ハードウェア LFO。負の値なら PMS/AMS を書き直すだけ、それ以外は周波数・PMD・AMD・PMS/AMS を設定する。ビット6はキーオン時の LFO リセット。
+            // MH ハードウェア LFO。負の値なら、ビット0が1（MHON）で控えた PMS/AMS を書き直し、0（MHOF）で PMS/AMS を0にしてそのチャンネルのハード LFO を切る（L00164a）。
+            // それ以外は周波数・PMD・AMD・PMS/AMS を設定する。ビット6はキーオン時の LFO リセット。
             case 0xea:
                 byte hSync = _mdxData[ch.Ptr++];
                 if ((sbyte)hSync < 0)
                 {
-                    if ((hSync & 1) != 0) WriteOpm(0x38 + ch.ChannelNumber, ch.PmsAms);
+                    WriteOpm(0x38 + ch.ChannelNumber, (hSync & 1) != 0 ? ch.PmsAms : (byte)0);
                 }
                 else
                 {
@@ -1045,12 +1017,18 @@ public sealed class MxdrvCore
     /// <summary>L000c66: キーオン待ちなら遅延を数えてからキーオンし、そうでなければ音程と音量だけ更新する。</summary>
     private void L000c66(ChannelWork ch, int chIndex)
     {
-        // キーオン待ち。キーオンの遅延が残っていれば数える。
+        // キーオン待ち。キーオンの遅延（k）が残っていれば数え、その間も FM の音程と音量は書く（L000cca から L000cce へ落ちる）。
+        // 音程は読み込んだ新しい音符のものなので、遅延中に鳴っている前の音（キーオフ後の余韻を含む）は先に新しい音程へ移る。
         if ((ch.Flags16 & 0x01) != 0)
         {
             if (ch.KeyDelayCounter > 0)
             {
                 ch.KeyDelayCounter--;
+                if ((sbyte)ch.ChannelNumber >= 0)
+                {
+                    L000cdc(ch);
+                    L000dfe(ch);
+                }
             }
             else
             {
@@ -1061,12 +1039,13 @@ public sealed class MxdrvCore
                     L000e66(ch);
                     if ((ch.Flags16 & 0x08) == 0)
                     {
+                        // MD があればキーオンで LFO を0に戻して遅延を数え直す（L001094）。MD がなければ LFO は前の音から続く。
                         ch.LfoDelayCounter = ch.LfoDelay;
                         if (ch.LfoDelayCounter != 0)
                         {
                             ch.PitchLfoOffset = 0;
                             ch.VolLfoOffset = 0;
-                            L001050(ch);
+                            L001094(ch);
                         }
                         if ((ch.Flags16 & 2) != 0)
                         {

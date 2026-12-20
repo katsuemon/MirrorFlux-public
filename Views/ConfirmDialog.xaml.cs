@@ -1,12 +1,10 @@
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using MirrorFlux.Controls;
 using MirrorFlux.Input;
 using MirrorFlux.Models;
+using MirrorFlux.Services;
 
 namespace MirrorFlux;
 
@@ -16,8 +14,6 @@ namespace MirrorFlux;
 /// </summary>
 public partial class ConfirmDialog : RetroDialogWindow
 {
-    private static readonly Brush SelectedBg = new SolidColorBrush(Color.FromRgb(0x20, 0x2A, 0x48));
-
     /// <summary>
     /// 詳細表の1行。Emphasisは値を強調色に、Boldは太字にする。
     /// </summary>
@@ -93,7 +89,7 @@ public partial class ConfirmDialog : RetroDialogWindow
             var item = items[0];
             return
             [
-                new Row(item.IsDirectory ? "対象フォルダー" : "対象ファイル", $"[ {item.Name} ({item.SizeText}) ]", Emphasis: true, Bold: true),
+                new Row(item.IsDirectory ? "対象フォルダー" : "対象ファイル", $"[ {ScreenText.Compose(item.Name)} ({item.SizeText}) ]", Emphasis: true, Bold: true),
                 new Row("更新日時", $"[ {item.LastWriteTime:yyyy-MM-dd  HH:mm:ss} ]"),
                 new Row("属性", $"[ {(item.IsDirectory ? "ディレクトリ" : "通常ファイル")} ]"),
             ];
@@ -127,8 +123,8 @@ public partial class ConfirmDialog : RetroDialogWindow
             return cell;
         }
         // 各セルを置き、値は長ければ省略表示にする。
-        Cell(0, row.Label, "MutedText");
-        Cell(1, ":", "MutedText");
+        Cell(0, row.Label, "DialogLabelText");
+        Cell(1, ":", "DialogLabelText");
         var value = Cell(2, row.Value, row.Emphasis ? "HighlightText" : "PaneText");
         value.TextTrimming = TextTrimming.CharacterEllipsis;
         if (row.Bold) value.FontWeight = FontWeights.Bold;
@@ -150,12 +146,8 @@ public partial class ConfirmDialog : RetroDialogWindow
     /// </summary>
     private void UpdateSelection()
     {
-        var highlightBrush = (Brush)FindResource("HighlightText");
-        var (selected, other) = _yesSelected ? (OptionYes, OptionNo) : (OptionNo, OptionYes);
-        selected.Background = SelectedBg;
-        selected.BorderBrush = highlightBrush;
-        other.Background = Brushes.Transparent;
-        other.BorderBrush = Brushes.Transparent;
+        ShowOptionSelected(OptionYes, _yesSelected);
+        ShowOptionSelected(OptionNo, !_yesSelected);
     }
 
     private void Finish(bool result)

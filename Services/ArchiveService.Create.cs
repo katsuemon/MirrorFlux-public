@@ -1,10 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using MirrorFlux.Models;
 using SharpCompress.Common;
 using SharpCompress.Writers.SevenZip;

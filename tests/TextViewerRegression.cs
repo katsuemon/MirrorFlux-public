@@ -19,10 +19,10 @@ internal static class TextViewerRegression
             {
                 File.WriteAllBytes(path, [0, 1, 2, 65, 66, 67]);
                 var host = new ViewerHost();
-                check(host.Open(path, forceHexViewer: true) && host.CurrentViewer is TextViewerControl &&
+                check(host.Open(path, new MirrorFlux.Models.AppSettings(), forceHexViewer: true) && host.CurrentViewer is TextViewerControl &&
                     host.CurrentViewer.StatusText.Contains("[HEX]"), "Hex command bypasses image selection and starts in hex mode");
                 host.CloseViewer();
-                check(host.Open(path, forceTextViewer: true) && host.CurrentViewer is TextViewerControl &&
+                check(host.Open(path, new MirrorFlux.Models.AppSettings(), forceTextViewer: true) && host.CurrentViewer is TextViewerControl &&
                     !host.CurrentViewer.StatusText.Contains("[HEX]"), "Text command overrides binary auto-detection");
                 int direction = 0;
                 host.TextFileNavigationRequested += value => direction = value;

@@ -41,7 +41,7 @@ internal static class FmCoreRegression
         byte[] Render(byte[] data, int chunk = 1024)
         {
             using var p = new IndependentVgmWaveProvider(VgmFile.Load(data)!);
-            Check(p.GetSnapshot().FmCoreName == "ymfm", "snapshot reports actual selected core");
+            Check(p.GetSnapshot().SoundCoreName == "ymfm", "snapshot reports actual selected core");
             byte[] audio = new byte[8192 * 4];
             for (int i = 0; i < 8192; i += chunk) p.Read(audio, i * 4, Math.Min(chunk, 8192 - i) * 4);
             return audio;
@@ -50,20 +50,22 @@ internal static class FmCoreRegression
             Render(Vgm(field, clock, []));
         byte[] opn = Vgm(0x44, 4000000, [0x55,7,0x3e,0x55,0,254,0x55,1,0,0x55,8,15]);
         Check(Render(opn).Any(x => x != 0), "YM2203 SSG audio");
-        // FM CORE欄はソフトで鳴らしているYamahaのFM音源だけ。実機はEXT DEVICE欄に短い名前で出す。
-        Check(IndependentVgmWaveProvider.FmCoreName([(0, null), (2, null)]) == "ymfm" &&
-            IndependentVgmWaveProvider.FmCoreName([(0, null), (4, null), (18, null)]) == "—" &&
-            IndependentVgmWaveProvider.FmCoreName([(3, null), (23, "NanoDrive 8")]) == "ymfm" &&
-            IndependentVgmWaveProvider.FmCoreName([(0, "NanoDrive6"), (2, "NanoDrive6"), (3, "NanoDrive 8")]) == "—" &&
-            IndependentVgmWaveProvider.FmCoreName([(2, "NanoDrive6"), (2, null), (14, null)]) == "ymfm + mf_chips",
-            "FM core lists only Yamaha FM chips synthesized in software");
+        // SOUND CORE欄はソフトで鳴らしている音源すべて（FM は ymfm、PSG・PCM などは mf_chips）。実機はEXT DEVICE欄に短い名前で出す。
+        Check(IndependentVgmWaveProvider.SoundCoreName([(0, null), (2, null)]) == "ymfm + mf_chips" &&
+            IndependentVgmWaveProvider.SoundCoreName([(2, null)]) == "ymfm" &&
+            IndependentVgmWaveProvider.SoundCoreName([(0, null), (4, null), (18, null)]) == "mf_chips" &&
+            IndependentVgmWaveProvider.SoundCoreName([(0, "NanoDrive6"), (18, "NanoDrive 7")]) == "—" &&
+            IndependentVgmWaveProvider.SoundCoreName([(3, null), (23, "NanoDrive 8")]) == "ymfm" &&
+            IndependentVgmWaveProvider.SoundCoreName([(0, "NanoDrive6"), (2, "NanoDrive6"), (3, "NanoDrive 8")]) == "—" &&
+            IndependentVgmWaveProvider.SoundCoreName([(2, "NanoDrive6"), (2, null), (14, null)]) == "ymfm + mf_chips",
+            "Sound core lists every chip synthesized in software (ymfm first, then mf_chips)");
         Check(IndependentVgmWaveProvider.ExtDeviceName([null, null]) == "—" &&
             IndependentVgmWaveProvider.ExtDeviceName(["NanoDrive 8", null, "NanoDrive6", "NanoDrive6"]) == "ND6 ND8" &&
             IndependentVgmWaveProvider.ExtDeviceName(["NanoDrive 7", "NanoDrive 8", "NanoDrive6"]) == "ND6 ND7 ND8",
             "External device lists each board in use once, by number, with short names");
         using (var psgOnly = new IndependentVgmWaveProvider(VgmFile.Load(Vgm(0x0c, 3579545, []))!))
-            Check(psgOnly.GetSnapshot().FmCoreName == "—" && psgOnly.GetSnapshot().ExtDeviceName == "—",
-                "PSG-only VGM in software shows no FM core and no external device");
+            Check(psgOnly.GetSnapshot().SoundCoreName == "mf_chips" && psgOnly.GetSnapshot().ExtDeviceName == "—",
+                "PSG-only VGM in software shows mf_chips as the sound core and no external device");
         void VerifyMask(byte[] data, string id)
         {
             using var player = new IndependentVgmWaveProvider(VgmFile.Load(data)!);
@@ -163,7 +165,7 @@ internal static class FmCoreRegression
             byte[] a = new byte[44100*4], b = new byte[a.Length];
             using var p = new MdxWaveProvider(path);
             using var q = new MdxWaveProvider(path);
-            Check(p.Snapshot().FmCoreName == "ymfm", "MDX reports selected core");
+            Check(p.Snapshot().SoundCoreName == "ymfm + PCM8", "MDX reports ymfm and the PCM8 mixer as sound cores");
             Check(p.Snapshot().Channels[0].IsInUse,"MDX keyboard telemetry retained");
             p.Read(a,0,a.Length);
             for (int i=0;i<b.Length;i+=508) q.Read(b,i,Math.Min(508,b.Length-i));
@@ -190,7 +192,7 @@ internal static class FmCoreRegression
                 File.WriteAllText(ini, $"[GME]\n%fmCore {value}\n");
                 var store = new MirrorFlux.Services.SettingsStore(ini);
                 using var player = new IndependentVgmWaveProvider(VgmFile.Load(opn)!, settings: store.Load().Settings);
-                Check(player.GetSnapshot().FmCoreName == "ymfm",
+                Check(player.GetSnapshot().SoundCoreName == "ymfm",
                     $"obsolete INI value {value} cannot switch normal playback away from ymfm");
             }
         } finally { File.Delete(ini); }

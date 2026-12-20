@@ -75,10 +75,13 @@ internal static class S98Regression
         byte[] tagged = fixture.Concat(tags).ToArray(); Put(tagged,16,(uint)fixture.Length);
         check(VgmFile.Load(tagged)?.TrackName == "日本語の曲" && VgmFile.Load(tagged)?.Author == "Test", "S98 UTF-8 tags preserve Japanese title and author");
         using var provider = new IndependentVgmWaveProvider(parsed);
-        var buffer = new byte[44100 * 4]; provider.Read(buffer, 0, buffer.Length);
-        var channels = provider.GetSnapshot().MusicChannels;
+        // 曲末では履歴を参照できない。半秒先まで合成し、短音の直後の表示を履歴から調べる。
+        // 現在時刻で取り直すと、合成にかかった実時間によって鍵盤の表示期限が過ぎてしまう。
+        var buffer = new byte[22050 * 4];
+        check(provider.Read(buffer, 0, buffer.Length) == buffer.Length, "S98 fills the output buffer before inspecting playback history");
+        var channels = provider.GetSnapshot(512).MusicChannels;
         var psg = channels.Single(c => c.Id.Contains("SSG") && c.Id.EndsWith(":0"));
-        check(!psg.IsKeyOn && psg.KeyboardNotes.Length == 1, "Sub-millisecond S98 notes survive a full output buffer without appearing as a simultaneous chord");
+        check(!psg.IsKeyOn && psg.KeyboardNotes.Length == 1, "Sub-millisecond S98 notes survive buffered rendering without appearing as a simultaneous chord");
         var latch = new KeyboardActivity();
         latch.Record([new() { Id="test", NoteNumber=60, IsKeyOn=true }, new() { Id="test", NoteNumber=72, IsKeyOn=true }]);
         var current = new MusicChannelSnapshot[] { new() { Id="test", IsKeyOn=false } };

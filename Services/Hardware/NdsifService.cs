@@ -4,8 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Ports;
 using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
 
 namespace MirrorFlux.Services.Hardware;
 
@@ -213,16 +211,7 @@ public sealed partial class NdsifService : IDisposable
                 {
                     // ポートを開いて GET_INFO（0x02）を送り、返った機種名を記録する。
                     port = NdsifPortCatalog.Open(portName, 500);
-                    ushort txId = _transactionCounter++;
-                    byte[] getInfo = BuildFramedPacket(0x01, 0x02, txId, ReadOnlySpan<byte>.Empty);
-                    port.Write(getInfo, 0, getInfo.Length);
-                    System.Threading.Thread.Sleep(50);
-
-                    if (TryReadFrame(port.BaseStream, 500, out var response) &&
-                        response.CommandId == 0x02 && response.MessageType == 0x02 &&
-                        response.Payload.Length >= 2 && response.Payload[0] == 0x00 &&
-                        response.Payload.Length >= 2 + response.Payload[1])
-                        reportedName = Encoding.UTF8.GetString(response.Payload, 2, response.Payload[1]);
+                    reportedName = NdsifStartupProbe.ReadName(new SerialNdsifPort(port), ref _transactionCounter, isUsb);
                     Console.WriteLine($"[NDSIF] {portName}: {reportedName ?? "no reply"}");
                     NdsifPortCatalog.Remember(ports, portName, reportedName, isUsb);
 

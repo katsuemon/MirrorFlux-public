@@ -23,7 +23,11 @@ internal static class MusicFormats
     public static readonly string[] Chiptune = [.. Vgm, .. Gme, .. Mdx];
 
     private static readonly HashSet<string> ChiptuneSet = new(Chiptune, StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> PlayableSet = new([.. Chiptune, .. Audio], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>拡張子（"." 付き）がチップチューン形式かを判定する。</summary>
     public static bool IsChiptune(string extension) => ChiptuneSet.Contains(extension);
+
+    /// <summary>拡張子（"." 付き）が再生できる音楽ファイル（チップチューンと一般の音声ファイル）かを判定する。ファイル一覧の音符アイコンに使う。</summary>
+    public static bool IsMusic(string extension) => PlayableSet.Contains(extension);
 }

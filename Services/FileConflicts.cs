@@ -41,7 +41,8 @@ internal static class FileConflicts
         bool identical = sourceSize == destinationSize && sourceSize == 0;
         string status = sourceSize != destinationSize ? "サイズ不一致" : identical ? "完全一致 (空ファイル)" : "内容相違の可能性あり";
         return new ConflictInfo(new FileInfo(sourceVirtualPath), destination, status, size, time, identical,
-            CustomSourceName: Path.GetFileName(sourceVirtualPath), CustomSourceLength: sourceSize);
+            CustomSourceName: Path.GetFileName(sourceVirtualPath), CustomSourceLength: sourceSize,
+            CustomDestinationLength: destinationSize);
     }
 
     /// <summary>

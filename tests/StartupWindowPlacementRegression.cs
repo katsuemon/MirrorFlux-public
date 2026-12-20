@@ -49,6 +49,14 @@ internal static class StartupWindowPlacementRegression
         check(StartupWindowPlacement.PositionInside(new Rect(-1900, 100, 300, 200), work) == new Rect(0, 100, 300, 200), "Resume handles removed monitor");
         check(StartupWindowPlacement.PositionInside(new Rect(-1500, 70, 300, 200), new Rect(-1920, 40, 1920, 1000)) == new Rect(-1500, 70, 300, 200), "Resume keeps negative monitor coordinates");
         check(StartupWindowPlacement.PositionInside(new Rect(1800, 900, 1288, 832), work) == new Rect(632, 208, 1288, 832), "Resume clamps to a smaller work area without resizing");
+        // 復帰直後の仮の小さな画面では戻さず、元の位置を表示できる画面が戻ってから戻す。
+        var transient = new Rect(0, 0, 1024, 768);
+        check(StartupWindowPlacement.CanRestoreOn(inside, work) && StartupWindowPlacement.CanRestoreOn(new Rect(-1500, 70, 1288, 832), new Rect(-1920, 40, 1920, 1000)),
+            "A saved position is restorable when its monitor is back");
+        check(!StartupWindowPlacement.CanRestoreOn(new Rect(1200, 100, 1288, 832), transient) && !StartupWindowPlacement.CanRestoreOn(new Rect(-1500, 70, 1288, 832), transient) &&
+              !StartupWindowPlacement.CanRestoreOn(new Rect(980, 100, 1288, 832), transient) && !StartupWindowPlacement.CanRestoreOn(new Rect(100, 760, 1288, 832), transient),
+            "A temporary small display after resume does not count as the saved monitor");
+        check(StartupWindowPlacement.CanRestoreOn(new Rect(100, 100, 1288, 832), transient), "A saved position whose title bar is visible is restored exactly");
         VerifyNativeStartup(check);
     }
 
@@ -74,6 +82,13 @@ internal static class StartupWindowPlacementRegression
                 StartupWindowPlacement.RestorePosition(window, saved);
                 GetWindowRect(hwnd, out var restored);
                 check(rect.Equals(restored), "Resume restores actual HWND position without resizing");
+                SetWindowPos(hwnd, IntPtr.Zero, info.Work.Left, info.Work.Top, 0, 0, 0x0015);
+                bool exact = StartupWindowPlacement.TryRestoreExactPosition(window, saved);
+                GetWindowRect(hwnd, out var exactRect);
+                check(exact && rect.Equals(exactRect), "After Windows moved the window to the top-left, resume puts it back exactly");
+                bool offscreen = StartupWindowPlacement.TryRestoreExactPosition(window, new Rect(-100000, -100000, 300, 200));
+                GetWindowRect(hwnd, out var unmoved);
+                check(!offscreen && rect.Equals(unmoved), "A saved position on a monitor that is not back yet leaves the window where it is");
                 var before = rect;
                 StartupWindowPlacement.Apply(window);
                 GetWindowRect(hwnd, out rect);

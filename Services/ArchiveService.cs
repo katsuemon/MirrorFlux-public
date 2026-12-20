@@ -1,18 +1,11 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
-using System.Linq;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using Hst.Compression.Lha;
 using MirrorFlux.Models;
-using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Readers;
 using SharpCompress.Writers.SevenZip;
-using SharpCompress.Writers.Tar;
 
 namespace MirrorFlux.Services;
 
@@ -43,7 +36,13 @@ public static partial class ArchiveService
         ".gz",
         ".bz2",
         ".xz",
-        ".arj"
+        ".arj",
+        ".d88",
+        ".dim",
+        ".xdf",
+        ".hdm",
+        ".hdf",
+        ".hds"
     };
 
     /// <summary>
@@ -92,6 +91,13 @@ public static partial class ArchiveService
             string.Equals(ext, ".xz", StringComparison.OrdinalIgnoreCase))
         {
             reason = $"{ext.ToUpperInvariant()}形式は現在展開専用です (ZIP/7Z/LZHをご利用ください)";
+            return false;
+        }
+
+        // フロッピーディスクイメージは読み取り専用。
+        if (DiskImageReader.IsDiskImageExtension(ext))
+        {
+            reason = "ディスクイメージの中は読み取り専用です";
             return false;
         }
 
@@ -244,8 +250,9 @@ public static partial class ArchiveService
 
     /// <summary>
     /// アーカイブ内の1フォルダー分をファイル一覧の項目として返す。先頭に親フォルダー「..」を置く。
+    /// 隠しファイルの設定にかかわらず、すべての項目を返す。
     /// </summary>
-    public static IReadOnlyList<FileEntry> ReadArchiveEntries(string archiveFilePath, string internalPath, bool showHidden = false)
+    public static IReadOnlyList<FileEntry> ReadArchiveEntries(string archiveFilePath, string internalPath)
     {
         var entries = new List<FileEntry>();
 
@@ -407,7 +414,7 @@ public static partial class ArchiveService
 
         // ファイル名は CP932 で読む。日時がない項目は現在時刻にする。
         var lhaOptions = new LhaOptions { Encoding = GetLhaEncoding() };
-        using var fs = File.OpenRead(archiveFilePath);
+        using var fs = LhaInputStream.Open(archiveFilePath);
         using var archive = new LhaArchive(fs, lhaOptions);
         var headers = GetLhaHeadersSync(archive);
         foreach (var h in headers)
@@ -428,7 +435,7 @@ public static partial class ArchiveService
     }
 
     /// <summary>
-    /// アーカイブの全項目の名前・種類・サイズ・日時を読む。LZH は LhaSharp、それ以外は SharpCompress で読む。
+    /// アーカイブの全項目の名前・種類・サイズ・日時を読む。LZH は LhaSharp、ディスクイメージは DiskImageReader、それ以外は SharpCompress で読む。
     /// </summary>
     private static List<ArchiveItemRecord> LoadArchiveItemRecords(string archiveFilePath)
     {
@@ -439,7 +446,7 @@ public static partial class ArchiveService
         if (IsLhaExtension(ext))
         {
             var lhaOptions = new LhaOptions { Encoding = GetLhaEncoding() };
-            using var fs = File.OpenRead(archiveFilePath);
+            using var fs = LhaInputStream.Open(archiveFilePath);
             using var archive = new LhaArchive(fs, lhaOptions);
             var headers = GetLhaHeadersSync(archive);
             foreach (var h in headers)
@@ -449,6 +456,12 @@ public static partial class ArchiveService
                 var key = h.Name ?? string.Empty;
                 records.Add(new ArchiveItemRecord(key, isDir, h.OriginalSize, time));
             }
+        }
+        // フロッピーディスクイメージは自前で読む。
+        else if (DiskImageReader.IsDiskImageExtension(ext))
+        {
+            records.AddRange(DiskImageReader.Read(archiveFilePath)
+                .Select(item => new ArchiveItemRecord(item.Key, item.IsDirectory, item.Size, item.Time)));
         }
         // ほかの形式は SharpCompress で読む。
         else
@@ -557,7 +570,7 @@ public static partial class ArchiveService
             }
 
             // 画像なら、同じフォルダーの画像をすべて一時ファイルの予定パスとして登録し、左右キーで連続してめくれるようにする。
-            if (MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(ext))
+            if (MirrorFlux.Controls.GraphicViewerControl.IsStandaloneImage(ext))
             {
                 var normInternal = WindowsArchiveKey(internalPath);
                 var parentDir = Path.GetDirectoryName(normInternal) ?? string.Empty;
@@ -572,7 +585,7 @@ public static partial class ArchiveService
                     if (string.Equals(parentDir, itemParent, StringComparison.OrdinalIgnoreCase))
                     {
                         var itemExt = Path.GetExtension(k).ToLowerInvariant();
-                        if (MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(itemExt))
+                        if (MirrorFlux.Controls.GraphicViewerControl.IsStandaloneImage(itemExt))
                         {
                             var siblingName = Path.GetFileName(k);
                             var siblingTempPath = Path.Combine(dir, siblingName);
@@ -664,7 +677,7 @@ public static partial class ArchiveService
         ReadArchiveEntries(archiveFilePath, entry =>
         {
             if (entry.IsDirectory || !string.Equals(normParent, entry.Parent, StringComparison.OrdinalIgnoreCase) ||
-                !MirrorFlux.Controls.GraphicViewerControl.IsSupportedExtension(Path.GetExtension(entry.Key).ToLowerInvariant()))
+                !MirrorFlux.Controls.GraphicViewerControl.IsStandaloneImage(Path.GetExtension(entry.Key).ToLowerInvariant()))
                 return true;
             string destPath = Path.Combine(dir, entry.Name);
             if (!File.Exists(destPath))
@@ -1223,6 +1236,11 @@ public static partial class ArchiveService
         {
             throw new InvalidOperationException($"アーカイブファイル自身 ({selfItem.Name}) をアーカイブ内に追加することはできません。");
         }
+
+        // 読み取り専用のアーカイブは書き換えない。一時ファイルを作ってから置き換えに失敗し「アクセスが拒否されました」
+        // とだけ出るのを避け、原本に触れる前に理由を示して止める。
+        if (File.Exists(archiveFilePath) && File.GetAttributes(archiveFilePath).HasFlag(FileAttributes.ReadOnly))
+            throw new IOException($"アーカイブが読み取り専用のため追加できません。ファイルのプロパティで読み取り専用を外してください: {archiveFilePath}");
 
         // 追加するファイルを集める。TAR は空フォルダーだけでも追加するので先へ進む。
         var filesToAdd = await CollectFilesToAddAsync(entriesToAdd, internalDestPath);

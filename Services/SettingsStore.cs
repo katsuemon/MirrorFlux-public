@@ -71,7 +71,7 @@ public sealed class SettingsStore
     /// </summary>
     public (AppSettings Settings, bool CanSave, string? Warning) Load()
     {
-        var settings = new AppSettings();
+        var settings = AppSettings.CreateForIni();
         string? warning = null;
 
         // INI がなければ既定値で始め、書き込めるかだけを確かめる。

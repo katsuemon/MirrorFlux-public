@@ -53,7 +53,7 @@ public static partial class ArchiveService
                         existing.Delete();
                     // 新しい項目を作って中身を書く。
                     var newEntry = zip.CreateEntry(key, System.IO.Compression.CompressionLevel.Optimal);
-                    newEntry.LastWriteTime = item.LastWriteTime;
+                    newEntry.LastWriteTime = ToZipTimestamp(item.LastWriteTime);
                     using (var output = newEntry.Open())
                     using (var input = await item.OpenReadAsync())
                         await input.CopyToAsync(output, cancellationToken);
@@ -67,6 +67,21 @@ public static partial class ArchiveService
         foreach (var item in copied)
             logAction($"{item.DisplaySourcePath} -> {archiveFilePath}\\{item.TargetKey.Replace('/', '\\')}", "COPY");
         return (copied.Count, skipped, GetCompletedArchiveRoots(filesToAdd, copied));
+    }
+
+    /// <summary>
+    /// ZIP の項目の日時（MS-DOS 形式、1980-01-01 から 2107-12-31 まで）で表せるように更新日時を収める。
+    /// 1970 年などの日時を持つファイルや、日時のないアーカイブ内の項目（DateTime.MinValue）をそのまま渡すと
+    /// ZipArchiveEntry.LastWriteTime が例外を出し、追加全体が失敗するため。
+    /// </summary>
+    internal static DateTimeOffset ToZipTimestamp(DateTime time)
+    {
+        var min = new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Local);
+        var max = new DateTime(2107, 12, 31, 23, 59, 58, DateTimeKind.Local);
+        DateTime local = time.Kind == DateTimeKind.Utc ? time.ToLocalTime() : DateTime.SpecifyKind(time, DateTimeKind.Local);
+        if (local < min) local = min;
+        else if (local > max) local = max;
+        return new DateTimeOffset(local);
     }
 
     /// <summary>アーカイブ内の名前を「/」区切りにし、前後の区切りを除く。</summary>

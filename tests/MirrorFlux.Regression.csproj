@@ -11,7 +11,10 @@
   <ItemGroup>
     <Compile Remove="NativeReplacementProbe/**/*.cs" />
     <ProjectReference Include="../MirrorFlux.csproj" />
+    <None Update="Fixtures/Iris/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures/vgm-audio-baselines.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- メインウィンドウを描く試験用。Icon="/icon/mf_icon.ico" は実行中のアセンブリ（この試験）から読まれる。 -->
+    <Resource Include="../icon/mf_icon.ico" Link="icon/mf_icon.ico" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.IO.Ports" Version="10.0.14" />

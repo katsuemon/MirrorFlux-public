@@ -67,8 +67,9 @@
       <Setter Property="BorderThickness" Value="0" />
     </Style>
 
-    <!-- 左パネルの項目スタイル。1文字分の高さ20pxで、ドライブメニューと同じ下線カーソルを使う。 -->
-    <Style x:Key="LeftItemContainerStyle" TargetType="ListViewItem">
+    <!-- ファイル一覧の項目スタイル（左右共通）。1文字分の高さ20pxで、ドライブメニューと同じ下線カーソルを使う。
+         アクティブなパネルかどうかは、一覧の Tag（パネルの IsActive）で見る。 -->
+    <Style x:Key="FileItemContainerStyle" TargetType="ListViewItem">
       <Setter Property="FocusVisualStyle" Value="{x:Null}" />
       <Setter Property="Height" Value="20" />
       <Setter Property="Foreground" Value="{DynamicResource PaneText}" />
@@ -114,7 +115,7 @@
               <MultiDataTrigger>
                 <MultiDataTrigger.Conditions>
                   <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource Self}}" Value="True" />
-                  <Condition Binding="{Binding DataContext.LeftPane.IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListView}}" Value="True" />
                 </MultiDataTrigger.Conditions>
                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource InteractionSelectionBackground}" />
                 <Setter TargetName="CursorLine" Property="Background" Value="{DynamicResource HighlightText}" />
@@ -133,71 +134,82 @@
       </Setter>
     </Style>
 
-    <!-- 右パネルの項目スタイル。左パネルと同じ作りで、アクティブ判定だけ右パネルを見る。 -->
-    <Style x:Key="RightItemContainerStyle" TargetType="ListViewItem">
-      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-      <Setter Property="Height" Value="20" />
-      <Setter Property="Foreground" Value="{DynamicResource PaneText}" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Padding" Value="2,0" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="SnapsToDevicePixels" Value="True" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ListViewItem">
-            <Grid SnapsToDevicePixels="True" ClipToBounds="False">
-              <Border x:Name="Bd"
-                      Background="{TemplateBinding Background}"
-                      Padding="{TemplateBinding Padding}"
-                      SnapsToDevicePixels="True"
-                      ClipToBounds="False">
-                <GridViewRowPresenter VerticalAlignment="Center"
-                                      SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"
-                                      ClipToBounds="False" />
-              </Border>
-              <!-- 下線カーソル。ドライブメニューと同じ1.5pxの高さ。 -->
-              <Border x:Name="CursorLine"
-                      Height="1.5"
-                      VerticalAlignment="Bottom"
-                      HorizontalAlignment="Stretch"
-                      Background="Transparent"
-                      SnapsToDevicePixels="True" />
-            </Grid>
-            <ControlTemplate.Triggers>
-              <!-- マウスが乗った項目。 -->
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource InteractionHoverBackground}" />
-                <Setter TargetName="CursorLine" Property="Background" Value="{DynamicResource InactiveBorder}" />
-              </Trigger>
-              <!-- 非アクティブなパネルの選択項目。控えめな下線と暗い背景にする。 -->
-              <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource InteractionHoverBackground}" />
-                <Setter TargetName="CursorLine" Property="Background" Value="{DynamicResource InactiveBorder}" />
-              </Trigger>
-              <!-- アクティブなパネルの選択項目。紺色の背景と強調色の下線カーソルにする。 -->
-              <MultiDataTrigger>
-                <MultiDataTrigger.Conditions>
-                  <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource Self}}" Value="True" />
-                  <Condition Binding="{Binding DataContext.RightPane.IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
-                </MultiDataTrigger.Conditions>
-                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource InteractionSelectionBackground}" />
-                <Setter TargetName="CursorLine" Property="Background" Value="{DynamicResource HighlightText}" />
-              </MultiDataTrigger>
-              <DataTrigger Binding="{Binding IsDirectory}" Value="True">
-                <Setter Property="Foreground" Value="{DynamicResource DirectoryText}" />
-              </DataTrigger>
-              <!-- マークした項目。背景と文字の色だけ変え、余白は変えずに文字位置をずらさない。 -->
-              <DataTrigger Binding="{Binding IsMarked}" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MarkColor}" />
-                <Setter Property="Foreground" Value="{DynamicResource MarkForeground}" />
-              </DataTrigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
+    <!-- ファイル一覧の列（左右共通）。GridView は一覧ごとに別のものが要るので x:Shared="False"。 -->
+    <GridView x:Key="FileListGridView" x:Shared="False" ColumnHeaderContainerStyle="{StaticResource CollapsedGridViewHeaderStyle}">
+      <GridViewColumn Width="345" CellTemplate="{StaticResource FileNameCellTemplate}" />
+      <!-- サイズの列。フォルダーは < DIR > と出す。 -->
+      <GridViewColumn Width="105">
+        <GridViewColumn.CellTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding SizeDisplay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+          </DataTemplate>
+        </GridViewColumn.CellTemplate>
+      </GridViewColumn>
+      <!-- 更新日時の列（yyyy-MM-dd  HH:mm:ss）。 -->
+      <GridViewColumn Width="180">
+        <GridViewColumn.CellTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding DateTimeDisplay}" VerticalAlignment="Center" ClipToBounds="False" />
+          </DataTemplate>
+        </GridViewColumn.CellTemplate>
+      </GridViewColumn>
+    </GridView>
+
+    <!-- パネルの見出し（左右共通）。ボリューム名・マーク集計とパスの2行。内容はパネル（FilePaneViewModel）。 -->
+    <DataTemplate x:Key="PaneHeaderTemplate">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="20" />
+          <RowDefinition Height="20" />
+        </Grid.RowDefinitions>
+
+        <!-- 1行目：ボリューム名と、マークしたフォルダー数・ファイル数・合計容量。数値と単位の間は1文字空ける。 -->
+        <DockPanel Grid.Row="0" LastChildFill="True">
+          <TextBlock DockPanel.Dock="Left" Text="{Binding VolumeLabel}"
+                     Foreground="{DynamicResource HighlightText}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
+          <TextBlock HorizontalAlignment="Right" FontSize="14" VerticalAlignment="Center">
+            <Run Text="{Binding MarkedDirsCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="Dir  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding MarkedFilesCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="File  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding MarkedCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding MarkedCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text="&#160;&#160;" />
+          </TextBlock>
+        </DockPanel>
+
+        <!-- 2行目：パス（例：C:\*）と、絞り込み・並び順の表示。並び順はクリックで変更できる。 -->
+        <DockPanel Grid.Row="1" LastChildFill="True">
+          <TextBlock DockPanel.Dock="Right"
+                     Text="{Binding SortBadgeText}"
+                     Foreground="{DynamicResource HighlightText}"
+                     FontWeight="Bold" FontSize="13" VerticalAlignment="Center"
+                     Margin="6,0,6,0" Cursor="Hand"
+                     MouseLeftButtonDown="SortBadge_MouseLeftButtonDown" />
+          <TextBlock DockPanel.Dock="Right"
+                     Text="{Binding SearchBadgeText}"
+                     Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVis}}"
+                     Foreground="{DynamicResource HighlightText}"
+                     FontWeight="Bold" FontSize="13" VerticalAlignment="Center"
+                     MaxWidth="220" TextTrimming="CharacterEllipsis"
+                     Margin="0,0,2,0" />
+          <TextBlock Text="{Binding DisplayPathPattern}"
+                     Foreground="{DynamicResource AccentText}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+      </Grid>
+    </DataTemplate>
+
+    <!-- パネルの集計行（左右共通）。 -->
+    <DataTemplate x:Key="PaneFooterTemplate">
+      <Border Background="{DynamicResource ScreenBackground}" BorderThickness="0" Padding="8,0">
+        <DockPanel LastChildFill="True">
+          <!-- 右端：選択中の行番号。時刻の列にそろえる。 -->
+          <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="14">
+            <Run Text="[" Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding SelectedIndexDisplay, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text="]" Foreground="{DynamicResource HighlightText}" />
+          </TextBlock>
+          <!-- 左側：ファイル数、使用容量、空き容量。数値以外は強調色で出す。 -->
+          <TextBlock VerticalAlignment="Center" FontSize="14">
+            <Run Text="{Binding FilesCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" Files  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding UsedCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding UsedCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text=" use  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding FreeCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding FreeCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text=" Free" Foreground="{DynamicResource HighlightText}" />
+          </TextBlock>
+        </DockPanel>
+      </Border>
+    </DataTemplate>
+
   </Window.Resources>
 
   <!-- ウィンドウ全体のレイアウト。周囲に左・上・右4px、下8pxの余白を取る。 -->
@@ -280,88 +292,23 @@
             <RowDefinition Height="20" />
           </Grid.RowDefinitions>
 
-          <!-- 左パネルの見出し。ボリューム名・マーク集計とパスの2行。 -->
-          <Grid Grid.Row="0">
-            <Grid.RowDefinitions>
-              <RowDefinition Height="20" />
-              <RowDefinition Height="20" />
-            </Grid.RowDefinitions>
-
-            <!-- 1行目：ボリューム名と、マークしたフォルダー数・ファイル数・合計容量。数値と単位の間は1文字空ける。 -->
-            <DockPanel Grid.Row="0" LastChildFill="True">
-              <TextBlock DockPanel.Dock="Left" Text="{Binding LeftPane.VolumeLabel}"
-                         Foreground="{DynamicResource HighlightText}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock HorizontalAlignment="Right" FontSize="14" VerticalAlignment="Center">
-                <Run Text="{Binding LeftPane.MarkedDirsCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="Dir  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding LeftPane.MarkedFilesCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="File  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding LeftPane.MarkedCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding LeftPane.MarkedCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text="&#160;&#160;" />
-              </TextBlock>
-            </DockPanel>
-
-            <!-- 2行目：パス（例：C:\*）と、絞り込み・並び順の表示。並び順はクリックで変更できる。 -->
-            <DockPanel Grid.Row="1" LastChildFill="True">
-              <TextBlock DockPanel.Dock="Right"
-                         Text="{Binding LeftPane.SortBadgeText}"
-                         Foreground="{DynamicResource HighlightText}"
-                         FontWeight="Bold" FontSize="13" VerticalAlignment="Center"
-                         Margin="6,0,6,0" Cursor="Hand"
-                         MouseLeftButtonDown="LeftSortBadge_MouseLeftButtonDown" />
-              <TextBlock DockPanel.Dock="Right"
-                         Text="{Binding LeftPane.SearchBadgeText}"
-                         Visibility="{Binding LeftPane.HasSearchText, Converter={StaticResource BoolToVis}}"
-                         Foreground="{DynamicResource HighlightText}"
-                         FontWeight="Bold" FontSize="13" VerticalAlignment="Center"
-                         MaxWidth="220" TextTrimming="CharacterEllipsis"
-                         Margin="0,0,2,0" />
-              <TextBlock Text="{Binding LeftPane.DisplayPathPattern}"
-                         Foreground="{DynamicResource AccentText}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"
-                         TextTrimming="CharacterEllipsis" />
-            </DockPanel>
-          </Grid>
+          <!-- 左パネルの見出し。 -->
+          <ContentControl Grid.Row="0" Content="{Binding LeftPane}" ContentTemplate="{StaticResource PaneHeaderTemplate}" Focusable="False" IsTabStop="False" />
 
           <!-- 左のファイル一覧。列幅は文字の桁に合わせる。 -->
           <ListView x:Name="LeftList" Grid.Row="1" Style="{StaticResource FileListStyle}"
-                    ItemContainerStyle="{StaticResource LeftItemContainerStyle}"
+                    ItemContainerStyle="{StaticResource FileItemContainerStyle}"
+                    Tag="{Binding LeftPane.IsActive}"
+                    View="{StaticResource FileListGridView}"
                     ItemsSource="{Binding LeftPane.VisibleEntries}"
                     SelectedItem="{Binding LeftPane.SelectedItem, Mode=TwoWay}"
                     InputMethod.IsInputMethodEnabled="False"
                     GotKeyboardFocus="LeftList_GotKeyboardFocus"
                     SelectionChanged="List_SelectionChanged"
-                    MouseDoubleClick="List_MouseDoubleClick">
-            <ListView.View>
-              <GridView ColumnHeaderContainerStyle="{StaticResource CollapsedGridViewHeaderStyle}">
-                <GridViewColumn Width="345" CellTemplate="{StaticResource FileNameCellTemplate}" />
-                <!-- サイズの列。フォルダーは < DIR > と出す。 -->
-                <GridViewColumn Width="105">
-                  <GridViewColumn.CellTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding SizeDisplay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                    </DataTemplate>
-                  </GridViewColumn.CellTemplate>
-                </GridViewColumn>
-                <!-- 更新日時の列（yyyy-MM-dd  HH:mm:ss）。 -->
-                <GridViewColumn Width="180">
-                  <GridViewColumn.CellTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding DateTimeDisplay}" VerticalAlignment="Center" ClipToBounds="False" />
-                    </DataTemplate>
-                  </GridViewColumn.CellTemplate>
-                </GridViewColumn>
-              </GridView>
-            </ListView.View>
-          </ListView>
+                    MouseDoubleClick="List_MouseDoubleClick" />
 
           <!-- 左パネルの集計行。 -->
-          <Border Grid.Row="2" Background="{DynamicResource ScreenBackground}" BorderThickness="0" Padding="8,0">
-            <DockPanel LastChildFill="True">
-              <!-- 右端：選択中の行番号。時刻の列にそろえる。 -->
-              <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="14">
-                <Run Text="[" Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding LeftPane.SelectedIndexDisplay, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text="]" Foreground="{DynamicResource HighlightText}" />
-              </TextBlock>
-              <!-- 左側：ファイル数、使用容量、空き容量。数値以外は強調色で出す。 -->
-              <TextBlock VerticalAlignment="Center" FontSize="14">
-                <Run Text="{Binding LeftPane.FilesCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" Files  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding LeftPane.UsedCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding LeftPane.UsedCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text=" use  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding LeftPane.FreeCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding LeftPane.FreeCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text=" Free" Foreground="{DynamicResource HighlightText}" />
-              </TextBlock>
-            </DockPanel>
-          </Border>
+          <ContentControl Grid.Row="2" Content="{Binding LeftPane}" ContentTemplate="{StaticResource PaneFooterTemplate}" Focusable="False" IsTabStop="False" />
         </Grid>
       </Border>
 
@@ -381,88 +328,23 @@
             <RowDefinition Height="20" />
           </Grid.RowDefinitions>
 
-          <!-- 右パネルの見出し。ボリューム名・マーク集計とパスの2行。 -->
-          <Grid Grid.Row="0">
-            <Grid.RowDefinitions>
-              <RowDefinition Height="20" />
-              <RowDefinition Height="20" />
-            </Grid.RowDefinitions>
-
-            <!-- 1行目：ボリューム名と、マークしたフォルダー数・ファイル数・合計容量。数値と単位の間は1文字空ける。 -->
-            <DockPanel Grid.Row="0" LastChildFill="True">
-              <TextBlock DockPanel.Dock="Left" Text="{Binding RightPane.VolumeLabel}"
-                         Foreground="{DynamicResource HighlightText}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock HorizontalAlignment="Right" FontSize="14" VerticalAlignment="Center">
-                <Run Text="{Binding RightPane.MarkedDirsCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="Dir  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding RightPane.MarkedFilesCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="File  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding RightPane.MarkedCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding RightPane.MarkedCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text="&#160;&#160;" />
-              </TextBlock>
-            </DockPanel>
-
-            <!-- 2行目：パス（例：C:\*）と、絞り込み・並び順の表示。並び順はクリックで変更できる。 -->
-            <DockPanel Grid.Row="1" LastChildFill="True">
-              <TextBlock DockPanel.Dock="Right"
-                         Text="{Binding RightPane.SortBadgeText}"
-                         Foreground="{DynamicResource HighlightText}"
-                         FontWeight="Bold" FontSize="13" VerticalAlignment="Center"
-                         Margin="6,0,6,0" Cursor="Hand"
-                         MouseLeftButtonDown="RightSortBadge_MouseLeftButtonDown" />
-              <TextBlock DockPanel.Dock="Right"
-                         Text="{Binding RightPane.SearchBadgeText}"
-                         Visibility="{Binding RightPane.HasSearchText, Converter={StaticResource BoolToVis}}"
-                         Foreground="{DynamicResource HighlightText}"
-                         FontWeight="Bold" FontSize="13" VerticalAlignment="Center"
-                         MaxWidth="220" TextTrimming="CharacterEllipsis"
-                         Margin="0,0,2,0" />
-              <TextBlock Text="{Binding RightPane.DisplayPathPattern}"
-                         Foreground="{DynamicResource AccentText}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"
-                         TextTrimming="CharacterEllipsis" />
-            </DockPanel>
-          </Grid>
+          <!-- 右パネルの見出し。 -->
+          <ContentControl Grid.Row="0" Content="{Binding RightPane}" ContentTemplate="{StaticResource PaneHeaderTemplate}" Focusable="False" IsTabStop="False" />
 
           <!-- 右のファイル一覧。列幅は文字の桁に合わせる。 -->
           <ListView x:Name="RightList" Grid.Row="1" Style="{StaticResource FileListStyle}"
-                    ItemContainerStyle="{StaticResource RightItemContainerStyle}"
+                    ItemContainerStyle="{StaticResource FileItemContainerStyle}"
+                    Tag="{Binding RightPane.IsActive}"
+                    View="{StaticResource FileListGridView}"
                     ItemsSource="{Binding RightPane.VisibleEntries}"
                     SelectedItem="{Binding RightPane.SelectedItem, Mode=TwoWay}"
                     InputMethod.IsInputMethodEnabled="False"
                     GotKeyboardFocus="RightList_GotKeyboardFocus"
                     SelectionChanged="List_SelectionChanged"
-                    MouseDoubleClick="List_MouseDoubleClick">
-            <ListView.View>
-              <GridView ColumnHeaderContainerStyle="{StaticResource CollapsedGridViewHeaderStyle}">
-                <GridViewColumn Width="345" CellTemplate="{StaticResource FileNameCellTemplate}" />
-                <!-- サイズの列。フォルダーは < DIR > と出す。 -->
-                <GridViewColumn Width="105">
-                  <GridViewColumn.CellTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding SizeDisplay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                    </DataTemplate>
-                  </GridViewColumn.CellTemplate>
-                </GridViewColumn>
-                <!-- 更新日時の列（yyyy-MM-dd  HH:mm:ss）。 -->
-                <GridViewColumn Width="180">
-                  <GridViewColumn.CellTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding DateTimeDisplay}" VerticalAlignment="Center" ClipToBounds="False" />
-                    </DataTemplate>
-                  </GridViewColumn.CellTemplate>
-                </GridViewColumn>
-              </GridView>
-            </ListView.View>
-          </ListView>
+                    MouseDoubleClick="List_MouseDoubleClick" />
 
           <!-- 右パネルの集計行。 -->
-          <Border Grid.Row="2" Background="{DynamicResource ScreenBackground}" BorderThickness="0" Padding="8,0">
-            <DockPanel LastChildFill="True">
-              <!-- 右端：選択中の行番号。時刻の列にそろえる。 -->
-              <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="14">
-                <Run Text="[" Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding RightPane.SelectedIndexDisplay, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text="]" Foreground="{DynamicResource HighlightText}" />
-              </TextBlock>
-              <!-- 左側：ファイル数、使用容量、空き容量。数値以外は強調色で出す。 -->
-              <TextBlock VerticalAlignment="Center" FontSize="14">
-                <Run Text="{Binding RightPane.FilesCount, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" Files  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding RightPane.UsedCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding RightPane.UsedCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text=" use  " Foreground="{DynamicResource HighlightText}" /><Run Text="{Binding RightPane.FreeCapacityValue, Mode=OneWay}" Foreground="{DynamicResource PaneText}" /><Run Text=" " /><Run Text="{Binding RightPane.FreeCapacityUnit, Mode=OneWay}" Foreground="{DynamicResource HighlightText}" /><Run Text=" Free" Foreground="{DynamicResource HighlightText}" />
-              </TextBlock>
-            </DockPanel>
-          </Border>
+          <ContentControl Grid.Row="2" Content="{Binding RightPane}" ContentTemplate="{StaticResource PaneFooterTemplate}" Focusable="False" IsTabStop="False" />
         </Grid>
       </Border>
     </Grid>

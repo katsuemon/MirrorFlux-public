@@ -72,9 +72,11 @@ public sealed class FileEntry : INotifyPropertyChanged
     public Geometry IconGeometry => FileIconService.GetIcon(Name, IsDirectory, IsParent).Geometry;
     public Brush IconBrush => FileIconService.GetIcon(Name, IsDirectory, IsParent).Brush;
 
-    public string DisplayName => IsParent ? ".." : IsDirectory ? $"[{Name}]" : Name;
-    public string BaseName => IsParent ? ".." : IsDirectory ? Name : Path.GetFileNameWithoutExtension(Name);
-    public string ExtText => IsDirectory || IsParent ? string.Empty : Path.GetExtension(Name);
+    // 表示用の名前。分かれた濁点（NFD）を1文字にまとめる。ファイル操作には元の Name を使う。
+    private string ScreenName => ScreenText.Compose(Name);
+    public string DisplayName => IsParent ? ".." : IsDirectory ? $"[{ScreenName}]" : ScreenName;
+    public string BaseName => IsParent ? ".." : IsDirectory ? ScreenName : Path.GetFileNameWithoutExtension(ScreenName);
+    public string ExtText => IsDirectory || IsParent ? string.Empty : Path.GetExtension(ScreenName);
     public string SizeText => IsDirectory ? "< DIR >" : FormatFileSize(Length);
     public string SizeDisplay => SizeText;
     public string TypeText => IsParent ? "PARENT" : IsDirectory ? "DIR" : (Path.GetExtension(Name).TrimStart('.').ToUpperInvariant());

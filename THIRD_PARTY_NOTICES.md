@@ -10,8 +10,14 @@ folder. Paths under Assets/, native/ and third_party/ refer to the source code.
 
 | Component | Terms / evidence |
 | --- | --- |
-| Magick.NET 14.17.2 / Magick.Native 2026.927.1314 | Apache-2.0; original NOTICE in licenses/nuget/Magick.NET-Q8-x64-14.17.2 |
-| ImageMagick 7.1.2-32 and image delegates | ImageMagick license plus per-library terms; licenses/upstream and license-selections.json |
+| Iris ImageLoading / LayerRendering | Same author as MirrorFlux; GPL-3.0-or-later as part of MirrorFlux; third_party/Iris/README.md lists the copied commit |
+| TIFF LogLuv chromaticity table | Greg Ward Larson and Silicon Graphics, Inc.; copyright, permission, advertising restriction and disclaimer in licenses/upstream/Iris/LogLuvChromaticity-NOTICE.txt |
+| VP8 normative constants (RFC 6386) | RFC copyright and WebM notices in licenses/upstream/Iris/VP8-RFC6386.txt |
+| SAI / SAI2 / CLIP layer readers | Ported from GrazySAI (MIT, grazyping) and clipfile-rs (MIT, Aodaruma); licenses/upstream/Iris/GrazySAI-LICENSE.txt and clipfile-rs-LICENSE.txt |
+| Microsoft.Data.Sqlite 11.0.1 | MIT; licenses/nuget |
+| SQLitePCLRaw 3.0.5 | Apache-2.0; licenses/nuget |
+| SQLite 3.53.4 (e_sqlite3.dll) | Public domain; licenses/nuget/SQLite-3.53.4/LICENSE.txt |
+| X11 color names used for XPM | X.Org rgb distribution notice in licenses/upstream/Iris/X11-rgb-COPYING.txt |
 | Game_Music_Emu 0.6.5 / Nuked OPN2 | LGPL-2.1-or-later; Assets/Gme and native/gme |
 | GME emu2413 | MIT, Mitsutaka Okazaki; Assets/Gme/emu2413-LICENSE.txt |
 | GME zlib | Zlib; Assets/Gme/zlib-LICENSE.txt and source.zip |
@@ -30,26 +36,11 @@ folder. Paths under Assets/, native/ and third_party/ refer to the source code.
 | .NET / WindowsDesktop and Microsoft packages | Package-specific notices in licenses/dotnet and licenses/nuget |
 | LLVM-MinGW compiler runtime | LLVM exceptions / MinGW notices in each native asset group |
 
-Parts of this software are copyright (c) the FreeType Project
-(https://www.freetype.org). All rights reserved.
-This software is based in part on the work of the Independent JPEG Group.
+## Corresponding source
 
-## Selected alternatives
-
-Cairo is used under its LGPL 2.1 option, not MPL 1.1. LibRaw uses its LGPL
-option, not CDDL. FreeType uses FTL; Highway uses Apache-2.0; zstd uses BSD.
-The original notices (including alternative license texts) remain unmodified.
-The combined work must meet GPLv3 terms as well as applicable library notices.
-
-The Windows image build uses static delegate libraries and a static compiler
-runtime. Its outer DLL boundary alone does not satisfy all LGPL requirements.
-Exact source archives and build controls are fixed in licenses/sources.lock.json.
-The source bundle must accompany the matching binary release, at no additional
-charge. A source URL list alone is not the selected compliance mechanism.
-
-Magick uses the separate corresponding-source companion and scripts/Build-Magick.ps1.
-GME, RAR, ymfm, LHA and independent chip DLLs can be rebuilt from their source.zip
-and replaced beside the original mf.exe. Modification, relinking and reverse
+The matching source distribution includes the application and Iris libraries
+in the source tree and the managed upstream archives in the Sources companion.
+GME, RAR, ymfm, LHA and independent chip DLLs can be rebuilt from their source.zip and replaced the same way. Modification, relinking and reverse
 engineering to debug library modifications are permitted. There are no signing
 keys or installation keys required by MirrorFlux. Preserve all notices when
 redistributing modified versions.
@@ -59,14 +50,13 @@ runtime assets. A package appearing in the restore graph is not proof that its
 binary is distributed; licenses/nuget-runtime.json records that distinction.
 
 No game ROM, recorded waveform or user music is licensed or distributed by
-MirrorFlux. See docs/external-data.txt. The original application icon was made
+MirrorFlux. See EXTERNAL-DATA.txt (docs/external-data.txt in the source). The original application icon was made
 by katsuemon, as confirmed on 2026-11-11; it is covered by the application license.
 
 ## Image codec distribution profile
 
-The original Magick.NET native asset is excluded. Assets/Image contains our
-rebuild without OpenH264 or libde265; neither AVC/H.264 nor HEVC implementations
-are bundled. HEIC/HEIF/AVCI decoding uses the user's installed Windows codecs.
-AVIF uses the retained AV1 libraries. BUILD.json and sources.lock.json describe
-the current input; historical evidence and original upstream notices may mention
-optional codecs not present in this build. All original notices are preserved.
+Iris decodes PSD/PSB, CLIP STUDIO PAINT (stored canvas image), PaintTool SAI/SAI2, DDS, EXR, GIF, WebP, MAG, MKI, Pi, Q4, PIC2, X68000 PIC, PlayStation TIM/TIM2, supported JPEG 2000 streams and uncompressed/JPEG 2000 HEIF, and is the fallback for other raster formats Windows cannot read.
+The EPUB reading order code is adapted from Iris by the same author.
+HEVC and AV1 decoding use installed Windows codecs. No AVC/H.264, HEVC or AV1
+decoder is included. FreeImage, Magick.NET, libheif, libde265, SkiaSharp and SVG.NET are
+not included.

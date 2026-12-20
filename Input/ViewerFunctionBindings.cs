@@ -17,7 +17,7 @@ public sealed record ViewerFunctionAction(string Command, int Number, bool Shift
 /// </summary>
 public static class ViewerFunctionBindings
 {
-    public static IReadOnlyList<string> Viewers { get; } = Array.AsReadOnly(new[] { "text", "hex", "graphic", "pdf", "music", "video" });
+    public static IReadOnlyList<string> Viewers { get; } = Array.AsReadOnly(new[] { "text", "hex", "image", "music", "video" });
     /// <summary>
     /// ビューアごとの操作と既定の番号。番号13以上はファンクションキーではなく操作の識別に使う。
     /// </summary>
@@ -64,33 +64,30 @@ public static class ViewerFunctionBindings
             new("copybytes", 8, true, "バイトコピー"),
             new("copytext", 9, true, "文字列コピー"),
         ],
-        ["graphic"] =
+        ["image"] =
         [
             new("help", 1, false, "ヘルプ"),
             new("fit", 2, false, "フィット"),
-            new("previous", 3, false, "前画像"),
-            new("next", 4, false, "次画像"),
-            new("photoshop", 5, false, "Photoshop"),
+            new("previous", 3, false, "前へ"),
+            new("next", 4, false, "次へ"),
+            new("fitwidth", 5, false, "幅合せ"),
             new("flip", 6, false, "反転"),
             new("rotate", 7, false, "回転"),
             new("background", 8, false, "背景"),
             new("reload", 9, false, "再読込"),
             new("associated", 10, false, "関連"),
-            new("close", 12, false, "終了"),
-        ],
-        ["pdf"] =
-        [
-            new("help", 1, false, "ヘルプ"),
-            new("fit", 2, false, "フィット"),
-            new("previous", 3, false, "前頁"),
-            new("next", 4, false, "次頁"),
-            new("fitwidth", 5, false, "幅合せ"),
-            new("zoomout", 6, false, "縮小"),
-            new("rotate", 7, false, "回転"),
-            new("background", 8, false, "背景"),
-            new("reload", 9, false, "再読込"),
-            new("associated", 10, false, "関連"),
-            new("close", 12, false, "終了"),
+            new("zoomin", 11, false, "拡大"),
+            new("close", 12, false, "閉じる"),
+            new("zoomout", 13, false, "縮小"),
+            new("fitwindow", 14, false, "全体"),
+            new("actualsize", 15, false, "等倍"),
+            new("first", 16, false, "先頭"),
+            new("last", 17, false, "末尾"),
+            new("panleft", 18, false, "左移動"),
+            new("panright", 19, false, "右移動"),
+            new("panup", 20, false, "上移動"),
+            new("pandown", 21, false, "下移動"),
+            new("editor", 22, false, "エディタ"),
         ],
         ["video"] =
         [
@@ -110,7 +107,7 @@ public static class ViewerFunctionBindings
         ["music"] =
         [
             new("help", 1, false, "ヘルプ"),
-            new("playpause", 2, false, "再生/停止"),
+            new("playpause", 2, false, "再生/休止"),
             new("previous", 3, false, "前曲"),
             new("next", 4, false, "次曲"),
             new("playall", 5, false, "連続再生"),
@@ -122,35 +119,28 @@ public static class ViewerFunctionBindings
             new("registers", 11, false, "レジスタ"),
             new("close", 12, false, "終了"),
             new("titles", 13, false, "曲名/ファイル名"),
+            .. MusicKeyCommands.Actions,
         ],
     };
-    /// <summary>
-    /// 「>KEY_F1 -s-- &amp;command;」形式の行。修飾キーの欄は s/a/c/t と「-」「_」で書く。
-    /// </summary>
+    /// <summary>全ビューア共通の明示キー行。</summary>
     private static readonly Regex BindingPattern = new(
-        @"^>KEY_F([1-9]|1[0-2])\s+([sSaAcCtT_-]{1,8})\s+&([a-zA-Z0-9_]+);?\s*(?:#.*)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    /// <summary>
-    /// 動画ビューア用の行。ファンクションキー以外の任意のキー名も書ける。
-    /// </summary>
-    private static readonly Regex VideoBindingPattern = new(
-        @"^>(KEY_[A-Za-z0-9_\\-]+)\s+([sSaAcCtT_-]{1,8})\s+&([a-zA-Z0-9_]+);?\s*(?:#.*)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        @"^>(KEY_[A-Za-z0-9_\\-]+)\s+(\S{1,8})\s+&([a-zA-Z0-9_]+);?\s*(?:#.*)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// ビューアの操作を名前で探す。「none」は何もしない操作として返す。
     /// </summary>
     public static ViewerFunctionAction? FindAction(string viewer, string command) =>
         command == "none" ? new("none", 0, false, "") :
-        Actions.TryGetValue(viewer, out var actions) ? actions.FirstOrDefault(a => a.Command == command) : null;
+        Actions.TryGetValue(viewer, out var actions) ? actions.FirstOrDefault(a => a.Command == command) ?? (viewer is "text" or "hex" ? TextViewerKeyCommands.Actions.FirstOrDefault(a => a.Command == command) : null) : null;
 
     /// <summary>
     /// Shiftなしの操作を番号で探す。番号は操作の識別用なので、F12を超える値もある。
     /// </summary>
     public static ViewerFunctionAction? FindActionByNumber(string viewer, int number) =>
-        Actions.TryGetValue(viewer, out var actions) ? actions.FirstOrDefault(a => a.Number == number && !a.Shift) : null;
+        Actions.TryGetValue(viewer, out var actions) ? actions.FirstOrDefault(a => a.Number == number && !a.Shift) ?? (viewer is "text" or "hex" ? TextViewerKeyCommands.Actions.FirstOrDefault(a => a.Number == number) : null) : null;
 
     /// <summary>
-    /// 全ビューアの既定の割り当てを作る。Shift付きの既定はテキストとバイナリのビューアだけに持たせる。
+    /// 初期INI用の割り当てを作る。実行時の不足キー補完には使用しない。
     /// </summary>
     public static IEnumerable<ViewerFunctionBinding> CreateDefaults()
     {
@@ -159,10 +149,48 @@ public static class ViewerFunctionBindings
         foreach (var modifiers in new[] { ModifierKeys.None, ModifierKeys.Shift })
         for (int number = 1; number <= 12; number++)
         {
+            if (viewer == "image" && modifiers == ModifierKeys.Shift)
+            {
+                string command = number switch { 5 => "editor", 6 => "zoomout", 7 => "zoomin", _ => "none" };
+                yield return new(viewer, number, modifiers, command);
+                continue;
+            }
             bool shift = modifiers == ModifierKeys.Shift && viewer is "text" or "hex";
             var action = Actions[viewer].FirstOrDefault(a => a.Number == number && a.Shift == shift);
             yield return new(viewer, number, modifiers, action?.Command ?? "none");
         }
+        yield return new("image", 0, ModifierKeys.None, "previous", Key.Left);
+        yield return new("image", 0, ModifierKeys.None, "previous", Key.Up);
+        yield return new("image", 0, ModifierKeys.None, "previous", Key.Back);
+        yield return new("image", 0, ModifierKeys.None, "previous", Key.P);
+        yield return new("image", 0, ModifierKeys.None, "next", Key.Right);
+        yield return new("image", 0, ModifierKeys.None, "next", Key.Down);
+        yield return new("image", 0, ModifierKeys.None, "next", Key.Space);
+        yield return new("image", 0, ModifierKeys.None, "next", Key.N);
+        yield return new("image", 0, ModifierKeys.None, "first", Key.Home);
+        yield return new("image", 0, ModifierKeys.None, "last", Key.End);
+        yield return new("image", 0, ModifierKeys.None, "zoomin", Key.PageUp);
+        yield return new("image", 0, ModifierKeys.None, "zoomout", Key.PageDown);
+        yield return new("image", 0, ModifierKeys.None, "zoomin", Key.Add);
+        yield return new("image", 0, ModifierKeys.None, "zoomin", Key.OemPlus);
+        yield return new("image", 0, ModifierKeys.None, "zoomout", Key.OemMinus);
+        yield return new("image", 0, ModifierKeys.None, "zoomout", Key.Subtract);
+        yield return new("image", 0, ModifierKeys.None, "fitwindow", Key.D0);
+        yield return new("image", 0, ModifierKeys.None, "fitwindow", Key.NumPad0);
+        yield return new("image", 0, ModifierKeys.None, "actualsize", Key.D1);
+        yield return new("image", 0, ModifierKeys.None, "actualsize", Key.NumPad1);
+        yield return new("image", 0, ModifierKeys.None, "flip", Key.H);
+        yield return new("image", 0, ModifierKeys.None, "rotate", Key.R);
+        yield return new("image", 0, ModifierKeys.None, "background", Key.B);
+        yield return new("image", 0, ModifierKeys.None, "fitwidth", Key.W);
+        yield return new("image", 0, ModifierKeys.Shift, "zoomin", Key.OemPlus);
+        yield return new("image", 0, ModifierKeys.None, "close", Key.Return);
+        yield return new("image", 0, ModifierKeys.None, "close", Key.Escape);
+        yield return new("image", 0, ModifierKeys.Shift, "panleft", Key.Left);
+        yield return new("image", 0, ModifierKeys.Shift, "panright", Key.Right);
+        yield return new("image", 0, ModifierKeys.Shift, "panup", Key.Up);
+        yield return new("image", 0, ModifierKeys.Shift, "pandown", Key.Down);
+        foreach (var binding in TextViewerKeyCommands.CreateDefaults()) yield return binding;
         // 動画ビューアのファンクションキー以外の既定キー。
         foreach (var (key, command) in new (Key, string)[] {
             (Key.Space, "playpause"), (Key.Left, "backward1"), (Key.Right, "forward1"),
@@ -171,8 +199,8 @@ public static class ViewerFunctionBindings
             yield return new("video", 0, ModifierKeys.None, command, key);
         yield return new("video", 0, ModifierKeys.Shift, "backward", Key.Left);
         yield return new("video", 0, ModifierKeys.Shift, "forward", Key.Right);
-        // サウンドビューアのファンクションキー以外の既定キー（他のキーは固定）。
-        yield return new("music", 0, ModifierKeys.None, "titles", Key.T);
+        // サウンドビューアのファンクションキー以外の初期割り当て。
+        foreach (var binding in MusicKeyCommands.CreateDefaults()) yield return binding;
     }
 
     /// <summary>
@@ -182,24 +210,15 @@ public static class ViewerFunctionBindings
     {
         binding = null;
         if (!Actions.ContainsKey(viewer)) return false;
-        // 動画とサウンドのビューアは任意のキーを受け付け、ファンクションキーなら番号、それ以外はキーとして記録する。
-        if (viewer is "video" or "music")
-        {
-            var video = VideoBindingPattern.Match(line.Trim());
-            if (!video.Success || !IniKeyParser.TryParseKey(video.Groups[1].Value, out var key) || key == Key.None) return false;
-            string action = video.Groups[3].Value.ToLowerInvariant();
-            if (FindAction(viewer, action) == null) return false;
-            bool function = key is >= Key.F1 and <= Key.F12;
-            binding = new(viewer, function ? key - Key.F1 + 1 : 0,
-                IniKeyParser.ParseModifiers(video.Groups[2].Value), action, function ? null : key);
-            return true;
-        }
-        // 他のビューアはF1～F12だけを受け付ける。
         var match = BindingPattern.Match(line.Trim());
-        if (!match.Success) return false;
+        if (!match.Success || !IniKeyParser.TryParseKey(match.Groups[1].Value, out var key) || key == Key.None) return false;
+        if (!IniKeyParser.TryParseModifiers(match.Groups[2].Value, out var modifiers)) return false;
         string command = match.Groups[3].Value.ToLowerInvariant();
-        if (FindAction(viewer, command) == null) return false;
-        binding = new(viewer, int.Parse(match.Groups[1].Value), IniKeyParser.ParseModifiers(match.Groups[2].Value), command);
+        if (FindAction(viewer, command) == null || key is >= Key.F13 and <= Key.F24 ||
+            match.Groups[1].Value.Equals("KEY_F0", StringComparison.OrdinalIgnoreCase)) return false;
+        bool function = key is >= Key.F1 and <= Key.F12;
+        binding = new(viewer, function ? key - Key.F1 + 1 : 0,
+            modifiers, command, function ? null : key);
         return true;
     }
 
@@ -209,7 +228,7 @@ public static class ViewerFunctionBindings
     public static string Format(ViewerFunctionBinding binding)
     {
         if (binding.InputKey is { } key)
-            return IniKeyParser.FormatLine(new Models.KeyBindingItem(key, binding.Modifiers, AppCommand.None, binding.Command));
+            return IniKeyParser.FormatBinding(key, binding.Modifiers, "&" + binding.Command + ";");
         var modifiers = binding.Modifiers;
         return $">KEY_F{binding.Number} -{(modifiers.HasFlag(ModifierKeys.Shift) ? 's' : '-')}{(modifiers.HasFlag(ModifierKeys.Alt) ? 'a' : '-')}{(modifiers.HasFlag(ModifierKeys.Control) ? 'c' : '-')} &{binding.Command};";
     }

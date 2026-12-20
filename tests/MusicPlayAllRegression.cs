@@ -38,7 +38,7 @@ internal static class MusicPlayAllRegression
             string first = Path.Combine(folder, "01.vgm"), second = Path.Combine(folder, "02.vgm");
             File.WriteAllText(first, "first"); File.WriteAllText(second, "second");
             var player = new Player();
-            var viewer = new MusicPlayerControl(player);
+            var viewer = new MusicPlayerControl(player, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
             try
             {
                 if (!viewer.Load(first)) throw new Exception("Cannot load PLAY ALL fixture");
@@ -117,6 +117,7 @@ internal static class MusicPlayAllRegression
 
     private sealed class Player : IMusicPlaybackService
     {
+        public int VolumePercent { get; set; } = 50;
         private bool _ended;
         public int PlayCalls { get; private set; }
         public string? CurrentFilePath { get; private set; }

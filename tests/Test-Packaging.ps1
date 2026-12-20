@@ -3,11 +3,22 @@ $build = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts\Build-Package.ps1
 $root = Join-Path ([IO.Path]::GetTempPath()) ('MirrorFlux-package-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
-    foreach ($mode in @('publish-failure', 'zip-failure', 'swap-failure', 'missing-template', 'success', 'success-without-rom')) {
+    foreach ($mode in @('publish-failure', 'package-failure', 'swap-failure', 'missing-template', 'success', 'success-without-rom')) {
         $project = Join-Path $root $mode
         New-Item -ItemType Directory -Path $project -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $project 'docs') | Out-Null
         Set-Content -LiteralPath (Join-Path $project 'docs/external-data.txt') -Value 'user supplied sound data'
+        # License texts and notices that the portable ZIP carries, including a native part's notice under Assets/.
+        Set-Content -LiteralPath (Join-Path $project 'docs/readme-dist.txt') -Value 'distribution readme'
+        Set-Content -LiteralPath (Join-Path $project 'LICENSE') -Value 'license text'
+        Set-Content -LiteralPath (Join-Path $project 'COPYRIGHT.txt') -Value 'copyright'
+        Set-Content -LiteralPath (Join-Path $project 'THIRD_PARTY_NOTICES.md') -Value 'notices'
+        New-Item -ItemType Directory -Path (Join-Path $project 'licenses') | Out-Null
+        Set-Content -LiteralPath (Join-Path $project 'licenses/GPL-3.0.txt') -Value 'gpl'
+        Set-Content -LiteralPath (Join-Path $project 'licenses/release-status.json') -Value '{}'
+        New-Item -ItemType Directory -Path (Join-Path $project 'Assets/Chips') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $project 'Assets/Chips/LICENSE.txt') -Value 'chip license'
+        Set-Content -LiteralPath (Join-Path $project 'Assets/Chips/mf_chips.dll') -Value 'binary'
         $versionFile = Join-Path $project 'Version.props'
         Set-Content -LiteralPath $versionFile -Value '<Project><PropertyGroup><Version>0.9.1</Version></PropertyGroup></Project>'
         $package = Join-Path $project 'publish\win-x64'
@@ -39,8 +50,9 @@ $global:LASTEXITCODE = 0
         $env:MF_TEST_BUILD = $build
         $env:MF_TEST_PROJECT = $project
         $env:MF_TEST_DOTNET = $fake
-        if ($mode -eq 'zip-failure') {
-            $childCommand = 'function Compress-Archive { throw "Injected ZIP failure" }; & $env:MF_TEST_BUILD -ProjectRoot $env:MF_TEST_PROJECT -DotnetCommand $env:MF_TEST_DOTNET'
+        if ($mode -eq 'package-failure') {
+            # Fail while staging the notices, after publish and before the ZIP is swapped in.
+            $childCommand = 'function Copy-Item { param([string]$LiteralPath, [string]$Destination, [switch]$Recurse); if ($LiteralPath -match "licenses$") { throw "Injected packaging failure" }; Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Recurse:$Recurse }; & $env:MF_TEST_BUILD -ProjectRoot $env:MF_TEST_PROJECT -DotnetCommand $env:MF_TEST_DOTNET'
         } elseif ($mode -eq 'swap-failure') {
             $childCommand = 'function Move-Item { param($LiteralPath, $Destination); if ($LiteralPath -match "\.build-[a-f0-9]{32}\\MirrorFlux_win-x64_Portable\.zip$") { throw "Injected swap failure" }; Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination }; & $env:MF_TEST_BUILD -ProjectRoot $env:MF_TEST_PROJECT -DotnetCommand $env:MF_TEST_DOTNET'
         } else {
@@ -73,7 +85,10 @@ $global:LASTEXITCODE = 0
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $archive = [IO.Compression.ZipFile]::OpenRead($zip)
             try {
-                if (($archive.Entries.FullName | Sort-Object) -join ',' -ne 'EXTERNAL-DATA.txt,mf.exe,mf.ini') { throw 'Invalid package contents' }
+                $expectedEntries = @('mf.exe', 'mf.ini', 'README.txt', 'EXTERNAL-DATA.txt', 'LICENSE.txt', 'COPYRIGHT.txt', 'THIRD_PARTY_NOTICES.md',
+                    'licenses/GPL-3.0.txt', 'licenses/assets/Chips/LICENSE.txt') | Sort-Object
+                $actualEntries = $archive.Entries.FullName | Sort-Object
+                if (($actualEntries -join ',') -ne ($expectedEntries -join ',')) { throw "Invalid package contents: $($actualEntries -join ',')" }
                 $reader = [IO.StreamReader]::new($archive.GetEntry('mf.ini').Open())
                 try {
                     if ($reader.ReadToEnd().Trim() -ne 'public defaults') { throw 'Portable ZIP leaked local settings' }

@@ -50,6 +50,40 @@ internal static class StartupWindowPlacement
         Math.Clamp(bounds.Left, work.Left, Math.Max(work.Left, work.Right - bounds.Width)),
         Math.Clamp(bounds.Top, work.Top, Math.Max(work.Top, work.Bottom - bounds.Height)), bounds.Width, bounds.Height);
 
+    /// <summary>
+    /// 保存した位置を、その画面の作業領域でそのまま使えるか。見出しの帯（上端から32px）が、幅100px以上・高さ16px以上見えれば使える。
+    /// スリープ復帰の直後は画面がまだ戻らず仮の小さな画面しかないことがあり、そのときは false になる。
+    /// </summary>
+    internal static bool CanRestoreOn(Rect saved, Rect work)
+    {
+        if (saved.IsEmpty || work.IsEmpty) return false;
+        var title = new Rect(saved.Left, saved.Top, saved.Width, Math.Min(32, saved.Height));
+        var visible = Rect.Intersect(title, work);
+        return !visible.IsEmpty && visible.Width >= Math.Min(100, saved.Width) && visible.Height >= Math.Min(16, title.Height);
+    }
+
+    /// <summary>保存した位置に戻せる画面が今あるか（<see cref="CanRestoreOn"/>）。画面と重ならなければ false。</summary>
+    internal static bool CanRestoreNow(Rect saved)
+    {
+        var bounds = new NativeRect { Left = (int)saved.Left, Top = (int)saved.Top, Right = (int)saved.Right, Bottom = (int)saved.Bottom };
+        IntPtr monitor = MonitorFromRect(ref bounds, 0); // MONITOR_DEFAULTTONULL
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        return monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) && CanRestoreOn(saved, info.Work.ToRect());
+    }
+
+    /// <summary>
+    /// 保存した位置に戻せる画面があれば、ちょうどその位置へ戻す（大きさは変えない）。戻せる画面がなければ動かさずに false を返す。
+    /// </summary>
+    internal static bool TryRestoreExactPosition(Window window, Rect? saved)
+    {
+        if (saved is not Rect position || window.WindowState != WindowState.Normal || !CanRestoreNow(position)) return false;
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var current)) return false;
+        int left = (int)Math.Round(position.Left), top = (int)Math.Round(position.Top);
+        if (current.Left != left || current.Top != top) SetWindowPos(hwnd, IntPtr.Zero, left, top, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        return true;
+    }
+
     /// <summary>保存した画面に戻す。画面が撤去された場合は最寄りの画面内へ収める。</summary>
     internal static void RestorePosition(Window window, Rect? saved)
     {

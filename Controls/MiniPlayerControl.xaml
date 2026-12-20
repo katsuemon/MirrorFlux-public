@@ -9,19 +9,23 @@
  </UserControl.Resources>
  <Grid x:Name="LayoutRoot" Margin="3,2,4,0"><Grid.RowDefinitions><RowDefinition Height="21"/><RowDefinition/></Grid.RowDefinitions>
   <!-- 上段。左に再生状態と時間、右に曲番号・曲送り・一時停止・停止・サウンドビューア表示のボタン。 -->
-  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <!-- 曲番号・曲送り・基本ボタンを別の列に置き、右端から位置を決める。形式によって基本ボタンや時間の位置が変わらない。 -->
+  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <!-- チップチューン用の状態と時間。 -->
    <StackPanel x:Name="ChiptuneHeaderPanel" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,2,0">
-    <TextBlock x:Name="PlayStatusText" Text="PLAY" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource MusicCyan}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+    <TextBlock x:Name="PlayStatusText" Text="PLAY" Width="34" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource MusicCyan}" VerticalAlignment="Center" Margin="0,0,4,0"/>
     <local:MusicSevenSegmentDisplay x:Name="SevenSegmentTime" DigitHeight="13" DigitWidth="7" SegmentThickness="1.5" DigitSpacing="2" ColonWidth="2.5" DigitsAlignment="Left" ShowIndicator="False" Foreground="{DynamicResource MusicSevenSegment}" VerticalAlignment="Center"/>
    </StackPanel>
    <!-- スペクトラムだけを出す音声ファイル用の状態と時間。 -->
    <StackPanel x:Name="StreamHeaderPanel" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0" Visibility="Collapsed">
-    <TextBlock x:Name="StreamPlayStatusText" Text="PLAY" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource MusicCyan}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+    <TextBlock x:Name="StreamPlayStatusText" Text="PLAY" Width="34" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource MusicCyan}" VerticalAlignment="Center" Margin="0,0,4,0"/>
     <local:MusicSevenSegmentDisplay x:Name="StreamSevenSegmentTime" DigitHeight="13" DigitWidth="7" SegmentThickness="1.5" DigitSpacing="2" ColonWidth="2.5" DigitsAlignment="Left" ShowIndicator="False" Foreground="{DynamicResource MusicSevenSegment}" VerticalAlignment="Center"/>
    </StackPanel>
-   <!-- 曲番号と操作ボタン。 -->
-   <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"><StackPanel x:Name="SubsongPanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,3,0" Background="{DynamicResource ViewerBlack}"><local:MusicSevenSegmentDisplay x:Name="SubsongText" Width="48" Height="15" Text="01/01" DigitHeight="13" DigitWidth="7" SegmentThickness="1.5" DigitSpacing="2" ColonWidth="2.5" DigitsAlignment="Center" ShowIndicator="False" Foreground="{DynamicResource MusicSevenSegment}" VerticalAlignment="Center"/></StackPanel><StackPanel x:Name="TrackButtonsPanel" Orientation="Horizontal" Visibility="Collapsed"><Button x:Name="PreviousTrackButton" Width="18" Margin="1,0,0,0" Click="OnPreviousTrackClick"><TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="9" Text="&#xE76B;"/></Button><Button x:Name="NextTrackButton" Width="18" Margin="0" Click="OnNextTrackClick"><TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="9" Text="&#xE76C;"/></Button></StackPanel><Button x:Name="PauseButton" Click="OnPauseClick"><TextBlock x:Name="PauseIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xE769;"/></Button><Button Click="OnStopClick"><TextBlock x:Name="StopIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Text="&#xE71A;"/></Button><Button x:Name="ExpandButton" Click="OnExpandClick"><TextBlock x:Name="ExpandIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xE740;"/></Button></StackPanel>
+   <!-- NSF/NSFE/HES の曲番号。このときの時間は経過時間だけにして幅を空ける。 -->
+   <local:MusicSevenSegmentDisplay x:Name="SubsongText" Grid.Column="2" Visibility="Collapsed" Width="43" Margin="0,0,3,0" Text="01/01" DigitHeight="13" DigitWidth="7" SegmentThickness="1.5" DigitSpacing="2" ColonWidth="2.5" DigitsAlignment="Right" ShowIndicator="False" Foreground="{DynamicResource MusicSevenSegment}" VerticalAlignment="Center"/>
+   <!-- 操作ボタン。 -->
+   <StackPanel x:Name="TrackButtonsPanel" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Top" Visibility="Collapsed"><Button x:Name="PreviousTrackButton" Width="18" Margin="1,0,0,0" Click="OnPreviousTrackClick"><TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="9" Text="&#xE76B;"/></Button><Button x:Name="NextTrackButton" Width="18" Margin="0" Click="OnNextTrackClick"><TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="9" Text="&#xE76C;"/></Button></StackPanel>
+   <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Top"><Button x:Name="PauseButton" Click="OnPauseClick"><TextBlock x:Name="PauseIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xE769;"/></Button><Button x:Name="StopButton" Click="OnStopClick"><TextBlock x:Name="StopIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Text="&#xE71A;"/></Button><Button x:Name="ExpandButton" Click="OnExpandClick"><TextBlock x:Name="ExpandIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xE740;"/></Button></StackPanel>
   </Grid>
   <!-- チップチューン用の下段。曲名、鍵盤、チャンネルごとのレベルメーター、左右の出力。 -->
   <Grid x:Name="ChannelMonitorPanel" Grid.Row="1">

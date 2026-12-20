@@ -10,13 +10,14 @@ public static class DirectoryReader
 {
     /// <summary>
     /// 指定したフォルダーの項目を返す。先頭に親フォルダー「..」を置く。showHidden が false なら隠し・システム属性の項目を除く。
+    /// アーカイブの中は、隠しファイルの設定にかかわらずすべての項目を出す（意図どおり）。
     /// </summary>
     public static IReadOnlyList<FileEntry> Read(string path, bool showHidden = false)
     {
         // アーカイブ内なら ArchiveService で読む。
         if (ArchiveService.TrySplitArchivePath(path, out var archiveFilePath, out var internalPath))
         {
-            return ArchiveService.ReadArchiveEntries(archiveFilePath, internalPath, showHidden);
+            return ArchiveService.ReadArchiveEntries(archiveFilePath, internalPath);
         }
 
         var fullPath = Path.GetFullPath(path);

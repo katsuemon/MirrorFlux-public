@@ -1,5 +1,4 @@
 using System.IO;
-using System.Windows;
 using System.Windows.Media;
 
 namespace MirrorFlux.Services;
@@ -62,8 +61,11 @@ public static class FileIconService
         // 画像（太陽と山）。
         ImageGeom = CreateGeom("M 2,3 L 14,3 L 14,13 L 2,13 Z M 5,6.5 A 1,1 0 1 0 5,6.49 M 2,11 L 6,7.5 L 9.5,11 L 11.5,9.5 L 14,11.5");
 
-        // 音楽（音符）。
-        MusicGeom = CreateGeom("M 4,11.5 A 2,1.5 0 1 0 4,8.5 L 4,2 L 13,2 L 13,9.5 A 2,1.5 0 1 0 13,6.5 L 13,4.5 L 4,4.5");
+        // 音楽（連桁でつないだ2つの八分音符）。玉は閉じた横長の楕円で、符尾は玉の右端から立て、上端を斜めの連桁でつなぐ。
+        // 以前の形は玉が半分の弧だけで閉じておらず、左の玉が下へ垂れたフックのように見え、連桁も二重になっていた。
+        MusicGeom = CreateGeom("M 2.3,12 A 2.2,1.6 0 1 0 6.7,12 A 2.2,1.6 0 1 0 2.3,12 Z " +
+            "M 6.7,12 L 6.7,3 L 14,1.5 L 14,10.5 " +
+            "M 9.6,10.5 A 2.2,1.6 0 1 0 14,10.5 A 2.2,1.6 0 1 0 9.6,10.5 Z");
     }
 
     /// <summary>
@@ -101,9 +103,10 @@ public static class FileIconService
             ".md" or ".markdown" => (MarkdownGeom, ThemeBrushes.Get("IconMarkdown")),
             ".csproj" or ".sln" or ".vbproj" => (ProjectGeom, ThemeBrushes.Get("IconProject")),
             ".exe" or ".dll" => (ExeGeom, ThemeBrushes.Get("IconDefault")),
-            ".zip" or ".7z" or ".rar" or ".tar" or ".gz" or ".lzh" => (ArchiveGeom, ThemeBrushes.Get("IconArchive")),
+            ".zip" or ".7z" or ".rar" or ".tar" or ".gz" or ".lzh" or ".d88" or ".dim" or ".xdf" or ".hdm" or ".hdf" or ".hds" => (ArchiveGeom, ThemeBrushes.Get("IconArchive")),
             ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".ico" or ".svg" or ".webp" or ".ai" => (ImageGeom, ThemeBrushes.Get("IconImage")),
-            var music when MirrorFlux.Services.Music.MusicFormats.IsChiptune(music) => (MusicGeom, ThemeBrushes.Get("IconMusic")),
+            // チップチューン（VGM・GME・MDX）も一般の音声ファイル（MP3・WAV など）も、再生できる音楽は同じ音符アイコン。
+            var music when MirrorFlux.Services.Music.MusicFormats.IsMusic(music) => (MusicGeom, ThemeBrushes.Get("IconMusic")),
             _ => (FileGeom, ThemeBrushes.Get("IconDefault"))
         };
     }

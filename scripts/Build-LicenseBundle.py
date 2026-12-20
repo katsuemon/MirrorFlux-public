@@ -1,4 +1,9 @@
-"""Prepare reviewed license/source companions using only Python's standard library.
+"""Prepare the reviewed Sources companion using only Python's standard library.
+The companion holds the fixed upstream archives listed in licenses/sources.lock.json
+(managed packages), which the public repository does not contain.
+The application source and the native parts' source.zip files are provided by the
+public repository at the release tag, and every notice travels in the Portable ZIP,
+so no application files and no separate notice ZIP are produced.
 Run from any directory. Never changes Git visibility or publishes anything.
 """
 from __future__ import annotations
@@ -7,6 +12,7 @@ import argparse, hashlib, io, json, os, pathlib, re, subprocess, tempfile, time,
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 AUDIO = {'.rom', '.wav', '.mp3', '.flac', '.ogg', '.nsf', '.nsfe', '.spc', '.gbs', '.hes', '.vgm', '.vgz', '.pdx', '.mdx', '.mp4', '.m4a', '.aac', '.aiff', '.aif', '.au', '.wma', '.opus', '.sf2', '.dls', '.mid', '.midi', '.mod', '.xm', '.s3m', '.it'}
 EXCLUDED = {'.git', '.opencode', '.agents', '.codex', 'scratch', 'publish', 'bin', 'obj', '.dotnet', 'serialtestnd8'}
+PRIVATE_FILES = {'HANDOFF.md', 'AGENTS.md', 'build_only.bat'}
 TEXT = {'.cs', '.ini', '.md', '.txt', '.json', '.ps1', '.py', '.xaml', '.xml', '.bat', '.props', '.csproj'}
 # A private scenario path, or any path inside a Windows user profile (it names the account).
 PRIVATE_PATH = re.compile(r'[A-Za-z]:[\\/][^\r\n]*reSG[^\r\n]*\.txt|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\r\n<>"*?|]', re.I)
@@ -39,6 +45,20 @@ def private_path(name, data):
         return False
     if name.startswith(UPSTREAM) or suffix not in TEXT: return False
     return PRIVATE_PATH.search(data.decode('utf-8-sig', errors='replace')) is not None
+
+SOURCES_README = """MirrorFlux {version} - corresponding source of third-party components
+
+upstream/ holds the exact upstream source archives listed in sources.lock.json
+(URL, commit or version and SHA-256 of each archive): the managed packages.
+Optional media files inside upstream archives are omitted (EXCLUDED-MEDIA.json).
+
+The MirrorFlux application source, the native parts' source.zip files
+(Assets/*/source.zip), the image loader copied from Iris (third_party/Iris) and the
+build scripts are in the public repository at tag v{version}:
+https://github.com/katsuemon/MirrorFlux-public/tree/v{version}
+License texts and notices are in the Portable ZIP (LICENSE.txt, COPYRIGHT.txt,
+THIRD_PARTY_NOTICES.md, licenses/).
+"""
 
 def digest(path):
     h = hashlib.sha256()
@@ -96,8 +116,9 @@ def main():
     # Only versioned files; callers must stage newly added source files first.
     files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0')
     files = [name for name in files if name and (ROOT/name).is_file() and not EXCLUDED.intersection(pathlib.PurePosixPath(name).parts)]
-    files = [name for name in files if pathlib.Path(name).suffix.lower() not in AUDIO and name not in {'HANDOFF.md', 'AGENTS.md'}]
-    required = {'LICENSE', 'COPYRIGHT.txt', 'THIRD_PARTY_NOTICES.md', 'licenses/sources.lock.json', 'native/gme/Build.ps1', 'native/rar/Build.ps1', 'third_party/SharpCompress/SharpCompress.csproj', 'scripts/Build-Magick.ps1', 'scripts/Prepare-MagickSources.py', 'Assets/Image/BUILD.json'}
+    # 非公開の開発資料（docs/dev/）と作業用ファイルは公開物に入れない（docs/dev/release.md）。
+    files = [name for name in files if pathlib.Path(name).suffix.lower() not in AUDIO and name not in PRIVATE_FILES and not name.startswith('docs/dev/')]
+    required = {'LICENSE', 'COPYRIGHT.txt', 'THIRD_PARTY_NOTICES.md', 'licenses/sources.lock.json', 'native/gme/Build.ps1', 'native/rar/Build.ps1', 'third_party/SharpCompress/SharpCompress.csproj', 'third_party/Iris/ImageLoading/ImageLoading.csproj', 'third_party/Iris/README.md', 'licenses/upstream/Iris/LogLuvChromaticity-NOTICE.txt', 'licenses/upstream/Iris/VP8-RFC6386.txt', 'licenses/upstream/Iris/X11-rgb-COPYING.txt'}
     if not required.issubset(files): raise ValueError('Stage all new licensing/source files before packaging')
     # Defense against private paths without retaining the actual private path.
     for name in files:
@@ -109,15 +130,10 @@ def main():
     omitted = []
     with tempfile.TemporaryDirectory(prefix='.license-build-', dir=destination) as work:
         work = pathlib.Path(work)
-        notices = work/f'MirrorFlux_{version}_{label}_Licenses.zip'
         sources = work/f'MirrorFlux_{version}_{label}_Sources.zip'
-        with zipfile.ZipFile(notices,'w',zipfile.ZIP_DEFLATED) as z:
-            for name in files:
-                p = pathlib.PurePosixPath(name)
-                if name in {'LICENSE','COPYRIGHT.txt','THIRD_PARTY_NOTICES.md'} or name.startswith('licenses/') or (name.startswith('Assets/') and p.suffix.lower() in {'.txt','.json'}):
-                    z.write(ROOT/name,name)
         with zipfile.ZipFile(sources,'w',zipfile.ZIP_DEFLATED) as z:
-            for name in files: z.write(ROOT/name,'MirrorFlux/'+name)
+            z.writestr('README.txt', SOURCES_README.format(version=version))
+            z.write(ROOT/'licenses/sources.lock.json','sources.lock.json')
             for item,path in archives:
                 with zipfile.ZipFile(path) as original:
                     for entry in original.infolist():
@@ -129,8 +145,9 @@ def main():
                         z.writestr('upstream/'+item['name']+'/'+str(p),original.read(entry))
             z.writestr('EXCLUDED-MEDIA.json',json.dumps(omitted,ensure_ascii=False,indent=2))
             z.writestr('BUILD-AND-LICENSE-STATUS.json',json.dumps(status,indent=2))
-        report={'version':version,'mode':label,'sourceArchives':len(archives),'sourceFiles':len(files),'omittedMedia':omitted,'artifacts':[]}
-        for p in [notices,sources]:
+        # The project files are only scanned for private paths here; they are published through the public repository.
+        report={'version':version,'mode':label,'sourceArchives':len(archives),'scannedProjectFiles':len(files),'omittedMedia':omitted,'artifacts':[]}
+        for p in [sources]:
             report['artifacts'].append({'name':p.name,'sha256':digest(p),'bytes':p.stat().st_size})
             replace_artifact(p,destination/p.name)
         (destination/f'MirrorFlux_{version}_{label}_LicenseManifest.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')

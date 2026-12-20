@@ -111,7 +111,13 @@ internal sealed class IndependentVgmProgram
                         if (index < 0) continue;
                         bool ssg = (data[p] & 128) != 0;
                         ushort value = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(p + 2));
-                        double factor = (value & 0x8000) != 0 ? (value & 0x7fff) / 256.0 * (ssg && instance == 0 ? 2 : 1) : value / (ssg || type is 7 or 8 ? 64.0 : 128.0);
+                        // YM2203 follows libvgm: the defaults are FM 0x100 and SSG 0x80 (half the FM part), divided by the chip count;
+                        // an absolute value replaces that default and a relative value scales it. A 0x80 FM base doubled FM against
+                        // its PSG (Ys II); a 0x40 SSG base and a doubled relative SSG doubled the SSG.
+                        double factor = type == 6
+                            ? (value & 0x8000) != 0 ? (value & 0x7fff) / 256.0 : value * result.Devices.Count(d => d.Type == 6) / (ssg ? 128.0 : 256.0)
+                            : (value & 0x8000) != 0 ? (value & 0x7fff) / 256.0 * (ssg && instance == 0 ? 2 : 1)
+                            : value / (ssg || type is 7 or 8 ? 64.0 : type == 4 ? 384.0 : 128.0);
                         result.Devices[index] = ssg ? result.Devices[index] with { SsgVolume = factor } : result.Devices[index] with { Volume = factor };
                     }
             }
@@ -235,7 +241,7 @@ internal sealed class IndependentVgmProgram
                             }
                         }
                         // 宣言された音源チップごとの音量を使い、既存のヘッドルームの方針に合わせて全体の音量を正規化する。
-                        double weight = result.Devices.Sum(d => (d.Type is 7 or 8 ? 64 : 128) * d.Volume + (d.Type is 6 or 7 or 8 ? 64 * d.SsgVolume : 0));
+                        double weight = result.Devices.Sum(d => (d.Type is 7 or 8 ? 64 : d.Type == 4 ? 192 : d.Type == 24 ? 256 : 128) * d.Volume + (d.Type is 6 or 7 or 8 ? 64 * d.SsgVolume : 0));
                         double normalization = 1;
                         if (weight > 0)
                         {

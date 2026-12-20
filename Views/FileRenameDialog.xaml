@@ -81,25 +81,25 @@
             <Button Style="{StaticResource ActionButton}" Content="語頭大文字(_P)" x:Name="ExtensionCapitalButton" Tag="ext:capital" Click="Case_Click" />
           </StackPanel>
           <!-- 属性と更新日時の行。左に現在の値、右に変更後の値を置く。 -->
-          <TextBlock Grid.Row="4" Text="属性・更新日時" Foreground="{DynamicResource MutedText}" />
-          <TextBlock Grid.Row="4" Grid.Column="1" Text="現在" Foreground="{DynamicResource MutedText}" />
-          <TextBlock Grid.Row="4" Grid.Column="2" Text="変更後" Foreground="{DynamicResource MutedText}" />
+          <TextBlock Grid.Row="4" Text="属性・更新日時" Foreground="{DynamicResource DialogLabelText}" />
+          <TextBlock Grid.Row="4" Grid.Column="1" Text="現在" Foreground="{DynamicResource DialogLabelText}" />
+          <TextBlock Grid.Row="4" Grid.Column="2" Text="変更後" Foreground="{DynamicResource DialogLabelText}" />
         <TextBlock Grid.Row="5" Text="読み取り専用" />
-        <TextBlock Grid.Row="5" Grid.Column="1" x:Name="CurrentReadOnly" Foreground="{DynamicResource MutedText}" />
+        <TextBlock Grid.Row="5" Grid.Column="1" x:Name="CurrentReadOnly" Foreground="{DynamicResource DialogLabelText}" />
         <ToggleButton Grid.Row="5" Grid.Column="2" x:Name="ReadOnlyToggle" Width="96" HorizontalAlignment="Left" Style="{StaticResource AttributeToggle}" />
         <TextBlock Grid.Row="6" Text="隠しファイル" />
-        <TextBlock Grid.Row="6" Grid.Column="1" x:Name="CurrentHidden" Foreground="{DynamicResource MutedText}" />
+        <TextBlock Grid.Row="6" Grid.Column="1" x:Name="CurrentHidden" Foreground="{DynamicResource DialogLabelText}" />
         <ToggleButton Grid.Row="6" Grid.Column="2" x:Name="HiddenToggle" Width="96" HorizontalAlignment="Left" Style="{StaticResource AttributeToggle}" />
         <TextBlock Grid.Row="7" Text="システム" />
-        <TextBlock Grid.Row="7" Grid.Column="1" x:Name="CurrentSystem" Foreground="{DynamicResource MutedText}" />
+        <TextBlock Grid.Row="7" Grid.Column="1" x:Name="CurrentSystem" Foreground="{DynamicResource DialogLabelText}" />
         <ToggleButton Grid.Row="7" Grid.Column="2" x:Name="SystemToggle" Width="96" HorizontalAlignment="Left" Style="{StaticResource AttributeToggle}" />
-          <TextBlock Grid.Row="8" Text="実行属性" Foreground="{DynamicResource MutedText}" />
-          <TextBlock Grid.Row="8" Grid.Column="1" Grid.ColumnSpan="2" Text="対象外（Windowsには同等の属性なし）" Foreground="{DynamicResource MutedText}" FontSize="12" />
+          <TextBlock Grid.Row="8" Text="実行属性" Foreground="{DynamicResource DialogLabelText}" />
+          <TextBlock Grid.Row="8" Grid.Column="1" Grid.ColumnSpan="2" Text="対象外（Windowsには同等の属性なし）" Foreground="{DynamicResource DialogLabelText}" FontSize="12" />
           <TextBlock Grid.Row="9" Text="更新日" />
-          <TextBlock Grid.Row="9" Grid.Column="1" x:Name="CurrentDate" Foreground="{DynamicResource MutedText}" />
+          <TextBlock Grid.Row="9" Grid.Column="1" x:Name="CurrentDate" Foreground="{DynamicResource DialogLabelText}" />
           <TextBox Grid.Row="9" Grid.Column="2" x:Name="DateBox" Width="140" HorizontalAlignment="Left" Style="{StaticResource RetroDialogTextBoxStyle}" />
           <TextBlock Grid.Row="10" Text="更新時刻" />
-          <TextBlock Grid.Row="10" Grid.Column="1" x:Name="CurrentTime" Foreground="{DynamicResource MutedText}" />
+          <TextBlock Grid.Row="10" Grid.Column="1" x:Name="CurrentTime" Foreground="{DynamicResource DialogLabelText}" />
           <TextBox Grid.Row="10" Grid.Column="2" x:Name="TimeBox" Width="140" HorizontalAlignment="Left" Style="{StaticResource RetroDialogTextBoxStyle}" />
         </Grid>
         <TextBlock x:Name="ErrorText" Foreground="{DynamicResource ErrorText}" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,8,0,0" />
@@ -110,7 +110,7 @@
           <Button Style="{StaticResource ActionButton}" x:Name="CancelButton" Content="キャンセル" IsCancel="True" />
         </StackPanel>
         <controls:RetroDialogKeyHelp Text="[↑↓] 項目移動  [←→] 選択・属性変更  [Enter] 決定  [Esc] 中止" Margin="0,8,0,0" />
-        <TextBlock Text="カーソル位置の1項目のみ対象（マークによる一括変更なし）" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource MutedText}" Margin="0,4,0,0" />
+        <TextBlock Text="カーソル位置の1項目のみ対象（マークによる一括変更なし）" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource DialogLabelText}" Margin="0,4,0,0" />
       </StackPanel>
     </DockPanel>
   </Border>

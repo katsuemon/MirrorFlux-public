@@ -1,7 +1,6 @@
 using System.IO;
 using System.IO.Compression;
 using Hst.Compression.Lha;
-using SharpCompress.Archives;
 
 namespace MirrorFlux.Services;
 
@@ -62,7 +61,7 @@ public static partial class ArchiveService
         {
             try
             {
-                using var fs = File.OpenRead(archiveFilePath);
+                using var fs = LhaInputStream.Open(archiveFilePath);
                 using var archive = new LhaArchive(fs, new LhaOptions { Encoding = GetLhaEncoding() });
                 foreach (var header in GetLhaHeadersSync(archive))
                 {
@@ -79,6 +78,15 @@ public static partial class ArchiveService
                 return;
             }
             catch { }
+        }
+
+        // フロッピーディスクイメージは自前で読む。SharpCompress では読めないので、失敗してもやり直さない。
+        else if (DiskImageReader.IsDiskImageExtension(ext))
+        {
+            foreach (var item in DiskImageReader.Read(archiveFilePath))
+                if (!visit(new(item.Key, item.IsDirectory, () => new MemoryStream(item.Read(), writable: false))))
+                    return;
+            return;
         }
 
         // ほかの形式と、上で読めなかった ZIP・LZH は SharpCompress で読み直す。

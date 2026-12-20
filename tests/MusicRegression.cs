@@ -294,7 +294,7 @@ internal static class MusicRegression
             check(testService.IsPlaying, "mock retro track is playing");
             var thread = new System.Threading.Thread(() =>
             {
-                var fullViewer = new MirrorFlux.Controls.MusicPlayerControl(testService);
+                var fullViewer = new MirrorFlux.Controls.MusicPlayerControl(testService, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
                 int playCount = mockBackend.PlayCalls;
                 check(fullViewer.Load(dummyVgm) && mockBackend.PlayCalls == playCount,
                     "MusicPlayerControl retains playback when loading currently playing retro track");

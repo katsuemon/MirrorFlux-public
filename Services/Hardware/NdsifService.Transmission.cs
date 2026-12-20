@@ -1,11 +1,5 @@
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO;
-using System.IO.Ports;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
 
 namespace MirrorFlux.Services.Hardware;
 
@@ -110,6 +104,55 @@ public sealed partial class NdsifService
     }
 
     /// <summary>
+    /// Timed DAC Stream の送信の状態。送信スレッドの中だけで使う。
+    /// 送信待ちと送信済みの見積もりの待ち行列、ストリームの位置と時計の基準、基板に溜まっている量の見積もりを持つ。
+    /// </summary>
+    private sealed class TimedTxState
+    {
+        public byte[] StreamBuffer = new byte[4096];
+        public readonly byte[] RxScratch = new byte[1024];
+        public readonly List<byte> RxAssembler = new(256);
+
+        public readonly Queue<NdsifWrite> PendingEvents = new(1024);
+        public readonly Queue<(ulong Tick, byte Kind, byte Val)> PendingDacOps = new(2048);
+        public readonly Queue<(ulong EndTick, int Count)> InFlightRecords = new(256);
+        public readonly Queue<(ulong Tick, int Count)> InFlightEvents = new(512);
+
+        public bool DacStreamOpen, DacStartSent, DacEndSent, StatusRequestInFlight;
+        public uint DacSequence, TotalEventsSent, EstimatedDeviceQueuedRecords, EstimatedDeviceQueuedEvents;
+        public ulong DacPosition, LastSentEventTick, StreamBaseSample, LastStatusQueryMs, AnchorPlayedTick;
+        public long AnchorStopwatchTicks;
+
+        /// <summary>送信待ちと送信済みの見積もりの待ち行列を空にする。</summary>
+        public void ClearQueues()
+        {
+            PendingEvents.Clear();
+            PendingDacOps.Clear();
+            InFlightRecords.Clear();
+            InFlightEvents.Clear();
+        }
+
+        /// <summary>
+        /// ストリームを最初からやり直すために、待ち行列・位置・送信数・溜まり量の見積もり・時計の基準を戻す。
+        /// 新しいセッションと、基板の異常からの立て直しで共通。DacStreamOpen と StreamBaseSample は呼ぶ側で決める。
+        /// </summary>
+        public void ResetStream()
+        {
+            ClearQueues();
+            DacSequence = 0;
+            DacPosition = 0;
+            LastSentEventTick = 0;
+            DacStartSent = false;
+            DacEndSent = false;
+            TotalEventsSent = 0;
+            EstimatedDeviceQueuedRecords = 0;
+            EstimatedDeviceQueuedEvents = 0;
+            AnchorPlayedTick = 0;
+            AnchorStopwatchTicks = 0;
+        }
+    }
+
+    /// <summary>
     /// 送信スレッドの本体。
     /// Timed DAC Stream では DAC レコードとレジスタイベントを基板の容量に合わせて先送りし、状態を読んで時計を基板に合わせる。
     /// </summary>
@@ -120,31 +163,9 @@ public sealed partial class NdsifService
         Span<(byte reg, byte val)> ymBatch = stackalloc (byte reg, byte val)[60];
         Span<byte> psgBatch = stackalloc byte[120];
         Span<DacRecord> dacRecords = stackalloc DacRecord[60];
-        byte[] streamBuffer = new byte[4096];
-        byte[] rxScratch = new byte[1024];
-        var rxAssembler = new List<byte>(256);
-
-        var pendingEvents = new Queue<NdsifWrite>(1024);
-        var pendingDacOps = new Queue<(ulong Tick, byte Kind, byte Val)>(2048);
-        var inFlightRecords = new Queue<(ulong EndTick, int Count)>(256);
-        var inFlightEvents = new Queue<(ulong Tick, int Count)>(512);
-
-        // ストリームの状態と、基板側に溜まっている量の見積もり。
+        // 送信の状態（送信待ち・送信済みの見積もり・ストリームの位置）。
+        var tx = new TimedTxState();
         int localGen = _sessionGeneration;
-        bool dacStreamOpen = false;
-        bool dacStartSent = false;
-        bool dacEndSent = false;
-        uint dacSequence = 0;
-        ulong dacPosition = 0;
-        ulong lastSentEventTick = 0;
-        ulong streamBaseSample = 0;
-        ulong lastStatusQueryMs = 0;
-        bool statusRequestInFlight = false;
-        uint totalEventsSent = 0;
-        uint estimatedDeviceQueuedRecords = 0;
-        uint estimatedDeviceQueuedEvents = 0;
-        ulong anchorPlayedTick = 0;
-        long anchorStopwatchTicks = 0;
 
         while (_txRunning)
         {
@@ -154,11 +175,8 @@ public sealed partial class NdsifService
             if (!IsConnected || _activeStream == null)
             {
                 while (_txQueue.TryDequeue(out _)) { }
-                pendingEvents.Clear();
-                pendingDacOps.Clear();
-                inFlightRecords.Clear();
-                inFlightEvents.Clear();
-                rxAssembler.Clear();
+                tx.ClearQueues();
+                tx.RxAssembler.Clear();
                 _txSignal.WaitOne(10);
                 continue;
             }
@@ -172,29 +190,16 @@ public sealed partial class NdsifService
                     localGen = _sessionGeneration;
                     cleanReset = _isCleanReset;
                     _isCleanReset = false;
-                    streamBaseSample = _baseSampleOffset;
+                    tx.StreamBaseSample = _baseSampleOffset;
                 }
 
-                pendingEvents.Clear();
-                pendingDacOps.Clear();
-                inFlightRecords.Clear();
-                inFlightEvents.Clear();
-                rxAssembler.Clear();
-                dacSequence = 0;
-                dacPosition = 0;
-                lastSentEventTick = 0;
-                dacStartSent = false;
-                dacEndSent = false;
-                statusRequestInFlight = false;
-                lastStatusQueryMs = 0;
-                totalEventsSent = 0;
-                estimatedDeviceQueuedRecords = 0;
-                estimatedDeviceQueuedEvents = 0;
-                anchorPlayedTick = 0;
-                anchorStopwatchTicks = 0;
+                tx.ResetStream();
+                tx.RxAssembler.Clear();
+                tx.StatusRequestInFlight = false;
+                tx.LastStatusQueryMs = 0;
 
                 // リセットを伴わない途中シーク（Reset なしの ResetClock）では、基板の DAC ストリームをリセットして YM2612 の音色を書き戻す。
-                if (dacStreamOpen && !cleanReset)
+                if (tx.DacStreamOpen && !cleanReset)
                 {
                     try
                     {
@@ -213,44 +218,24 @@ public sealed partial class NdsifService
                             }
                         }
                         int restorePos = 0;
-                        RestoreYmStateImmediate(ref streamBuffer, ref restorePos);
+                        RestoreYmStateImmediate(ref tx.StreamBuffer, ref restorePos);
                     }
                     catch { }
                 }
-                dacStreamOpen = false;
+                tx.DacStreamOpen = false;
             }
 
             // Timed DAC に対応しない基板は即時送信で送る。
             if (!SupportsTimedDac)
             {
-                RunImmediateTxStep(payloadBuffer, ymBatch, psgBatch, ref streamBuffer);
+                RunImmediateTxStep(payloadBuffer, ymBatch, psgBatch, ref tx.StreamBuffer);
                 continue;
             }
 
             // NanoDrive 6 の 512 バイトの送信バッファが詰まらないよう、受信したバイトは毎回待たずに読み出す。
             if (_serialPort != null)
             {
-                DrainSerialRepliesNonBlocking(
-                    rxScratch,
-                    rxAssembler,
-                    ref dacStreamOpen,
-                    ref dacStartSent,
-                    ref dacEndSent,
-                    ref dacSequence,
-                    ref dacPosition,
-                    ref lastSentEventTick,
-                    ref streamBaseSample,
-                    ref statusRequestInFlight,
-                    ref totalEventsSent,
-                    ref estimatedDeviceQueuedRecords,
-                    ref estimatedDeviceQueuedEvents,
-                    ref anchorPlayedTick,
-                    ref anchorStopwatchTicks,
-                    inFlightRecords,
-                    inFlightEvents,
-                    pendingEvents,
-                    pendingDacOps,
-                    ref streamBuffer);
+                DrainSerialRepliesNonBlocking(tx);
             }
 
             // 時計の開始前や一時停止中は待つ。
@@ -266,10 +251,10 @@ public sealed partial class NdsifService
             bool sourceEndedSnap = _sourceEnded;
             uint parsedAbs = Volatile.Read(ref _parsedSample);
 
-            // 1. _txQueue を pendingDacOps と pendingEvents へ振り分ける。ストリームがまっさらなら、ティック0の書き込みをまとめて即時に送る。
-            if (!dacStreamOpen && dacSequence == 0 && dacPosition == 0)
+            // 1. _txQueue を tx.PendingDacOps と tx.PendingEvents へ振り分ける。ストリームがまっさらなら、ティック0の書き込みをまとめて即時に送る。
+            if (!tx.DacStreamOpen && tx.DacSequence == 0 && tx.DacPosition == 0)
             {
-                streamBaseSample = _baseSampleOffset;
+                tx.StreamBaseSample = _baseSampleOffset;
 
                 // ND6 の DacStream がまっさらな間に、ティック0の初期設定をまとめてすぐ送る。DAC 値（0x2A）と DAC 有効（0x2B）は最後の値だけ DAC レコードに回す。
                 bool hasTick0Dac = false;
@@ -277,7 +262,7 @@ public sealed partial class NdsifService
                 bool hasTick0Select = false;
                 byte tick0SelectVal = 0x00;
 
-                while (_txQueue.TryPeek(out var peek0) && peek0.TargetSample <= streamBaseSample)
+                while (_txQueue.TryPeek(out var peek0) && peek0.TargetSample <= tx.StreamBaseSample)
                 {
                     // DAC 値と DAC 有効は最後の値だけ覚える。
                     if (peek0.Cmd == 0x52 && peek0.Port == 0 && peek0.Reg is 0x2A or 0x2B)
@@ -303,7 +288,7 @@ public sealed partial class NdsifService
                         int count = 0;
 
                         while (count < 60 && _txQueue.TryPeek(out var item) &&
-                               item.TargetSample <= streamBaseSample &&
+                               item.TargetSample <= tx.StreamBaseSample &&
                                item.Cmd == currentCmd && item.Port == currentPort &&
                                !(item.Cmd == 0x52 && item.Port == 0 && item.Reg is 0x2A or 0x2B))
                         {
@@ -321,7 +306,7 @@ public sealed partial class NdsifService
                                 payloadBuffer[2 + i * 2] = ymBatch[i].reg;
                                 payloadBuffer[3 + i * 2] = ymBatch[i].val;
                             }
-                            SendImmediateFrameToBuffer(0x00, currentCmd, 0, payloadBuffer.Slice(0, 2 + count * 2), ref streamBuffer, ref streamBufferPos);
+                            SendImmediateFrameToBuffer(0x00, currentCmd, 0, payloadBuffer.Slice(0, 2 + count * 2), ref tx.StreamBuffer, ref streamBufferPos);
                         }
                     }
                     else if (peek0.Cmd is 0x50 or 0x30)
@@ -332,7 +317,7 @@ public sealed partial class NdsifService
                         int count = 0;
 
                         while (count < 120 && _txQueue.TryPeek(out var item) &&
-                               item.TargetSample <= streamBaseSample &&
+                               item.TargetSample <= tx.StreamBaseSample &&
                                item.Cmd == currentCmd && item.Port == currentInstance)
                         {
                             _txQueue.TryDequeue(out item);
@@ -347,7 +332,7 @@ public sealed partial class NdsifService
                             {
                                 payloadBuffer[2 + i] = psgBatch[i];
                             }
-                            SendImmediateFrameToBuffer(0x00, currentCmd, 0, payloadBuffer.Slice(0, 2 + count), ref streamBuffer, ref streamBufferPos);
+                            SendImmediateFrameToBuffer(0x00, currentCmd, 0, payloadBuffer.Slice(0, 2 + count), ref tx.StreamBuffer, ref streamBufferPos);
                         }
                     }
                     else
@@ -359,14 +344,14 @@ public sealed partial class NdsifService
                 // ティック0の DAC 有効と DAC 値を DAC レコードの先頭に積む。
                 if (hasTick0Select)
                 {
-                    pendingDacOps.Enqueue((0, DacRecord.KindSelect, tick0SelectVal));
+                    tx.PendingDacOps.Enqueue((0, DacRecord.KindSelect, tick0SelectVal));
                 }
                 if (hasTick0Dac)
                 {
-                    pendingDacOps.Enqueue((0, DacRecord.KindDac, tick0DacVal));
+                    tx.PendingDacOps.Enqueue((0, DacRecord.KindDac, tick0DacVal));
                 }
 
-                FlushStreamBuffer(streamBuffer, ref streamBufferPos);
+                FlushStreamBuffer(tx.StreamBuffer, ref streamBufferPos);
             }
 
             // 残りの書き込みを、送信位置より前にならないよう時刻を詰めて振り分ける。DAC 値と DAC 有効は DAC レコード、それ以外はレジスタイベントにする。
@@ -377,51 +362,51 @@ public sealed partial class NdsifService
                     _ymRegs[w.Port, w.Reg] = w.Val;
                 }
 
-                ulong relTick = w.TargetSample > streamBaseSample ? (ulong)w.TargetSample - streamBaseSample : 0;
-                if (relTick < dacPosition)
+                ulong relTick = w.TargetSample > tx.StreamBaseSample ? (ulong)w.TargetSample - tx.StreamBaseSample : 0;
+                if (relTick < tx.DacPosition)
                 {
-                    relTick = dacPosition;
+                    relTick = tx.DacPosition;
                 }
 
                 if (w.Cmd == 0x52 && w.Port == 0 && w.Reg == 0x2A)
                 {
-                    pendingDacOps.Enqueue((relTick, DacRecord.KindDac, w.Val));
+                    tx.PendingDacOps.Enqueue((relTick, DacRecord.KindDac, w.Val));
                 }
                 else if (w.Cmd == 0x52 && w.Port == 0 && w.Reg == 0x2B)
                 {
-                    pendingDacOps.Enqueue((relTick, DacRecord.KindSelect, (byte)(w.Val & 0x80)));
+                    tx.PendingDacOps.Enqueue((relTick, DacRecord.KindSelect, (byte)(w.Val & 0x80)));
                 }
                 else
                 {
-                    uint adjSample = (uint)(streamBaseSample + relTick);
-                    pendingEvents.Enqueue(new NdsifWrite(adjSample, w.Cmd, w.Port, w.Reg, w.Val));
+                    uint adjSample = (uint)(tx.StreamBaseSample + relTick);
+                    tx.PendingEvents.Enqueue(new NdsifWrite(adjSample, w.Cmd, w.Port, w.Reg, w.Val));
                 }
             }
 
             // 2. いまの再生ティックを求める。0x1C の状態が届いていれば ND6 の時計に合わせる。
-            ulong parsedHorizon = parsedAbs > streamBaseSample ? (ulong)parsedAbs - streamBaseSample : 0;
+            ulong parsedHorizon = parsedAbs > tx.StreamBaseSample ? (ulong)parsedAbs - tx.StreamBaseSample : 0;
 
             ulong nowRelSample = 0;
-            if (dacStartSent && _playbackClock.IsRunning)
+            if (tx.DacStartSent && _playbackClock.IsRunning)
             {
-                long elapsedAfterAnchor = _playbackClock.ElapsedTicks - anchorStopwatchTicks;
+                long elapsedAfterAnchor = _playbackClock.ElapsedTicks - tx.AnchorStopwatchTicks;
                 if (elapsedAfterAnchor < 0) elapsedAfterAnchor = 0;
-                nowRelSample = anchorPlayedTick + (ulong)((double)elapsedAfterAnchor / Stopwatch.Frequency * 44100.0);
+                nowRelSample = tx.AnchorPlayedTick + (ulong)((double)elapsedAfterAnchor / Stopwatch.Frequency * 44100.0);
             }
 
             // 再生済みと見なせる分を、基板に溜まっている量の見積もりから引く。
-            while (inFlightRecords.TryPeek(out var recFront) && recFront.EndTick <= nowRelSample)
+            while (tx.InFlightRecords.TryPeek(out var recFront) && recFront.EndTick <= nowRelSample)
             {
-                inFlightRecords.Dequeue();
-                estimatedDeviceQueuedRecords = estimatedDeviceQueuedRecords > (uint)recFront.Count
-                    ? estimatedDeviceQueuedRecords - (uint)recFront.Count
+                tx.InFlightRecords.Dequeue();
+                tx.EstimatedDeviceQueuedRecords = tx.EstimatedDeviceQueuedRecords > (uint)recFront.Count
+                    ? tx.EstimatedDeviceQueuedRecords - (uint)recFront.Count
                     : 0;
             }
-            while (inFlightEvents.TryPeek(out var evFront) && evFront.Tick <= nowRelSample)
+            while (tx.InFlightEvents.TryPeek(out var evFront) && evFront.Tick <= nowRelSample)
             {
-                inFlightEvents.Dequeue();
-                estimatedDeviceQueuedEvents = estimatedDeviceQueuedEvents > (uint)evFront.Count
-                    ? estimatedDeviceQueuedEvents - (uint)evFront.Count
+                tx.InFlightEvents.Dequeue();
+                tx.EstimatedDeviceQueuedEvents = tx.EstimatedDeviceQueuedEvents > (uint)evFront.Count
+                    ? tx.EstimatedDeviceQueuedEvents - (uint)evFront.Count
                     : 0;
             }
 
@@ -430,7 +415,7 @@ public sealed partial class NdsifService
             ulong desiredHorizon = Math.Min(parsedHorizon, nowRelSample + TargetLeadTicks);
 
             // アンダーフロー防止の余裕。DAC ストリームの再生中に WaveOut のコールバックが遅れ、parsedHorizon が nowRelSample の1800ティック（約40ms）以内まで迫ったら、待ちレコードで desiredHorizon を延ばす。NanoDrive 6 の records_ リングバッファが空（count_ == 0）になると fail(Underflow) から FM.reset() されるのを防ぐ。
-            if (dacStartSent && !sourceEndedSnap && desiredHorizon < nowRelSample + 1800)
+            if (tx.DacStartSent && !sourceEndedSnap && desiredHorizon < nowRelSample + 1800)
             {
                 desiredHorizon = nowRelSample + 2400;
             }
@@ -440,13 +425,13 @@ public sealed partial class NdsifService
             int packetsSentThisTurn = 0;
 
             while (packetsSentThisTurn < 16 &&
-                   (dacPosition < desiredHorizon || (sourceEndedSnap && dacPosition >= parsedHorizon && (pendingDacOps.Count > 0 || pendingEvents.Count > 0))) &&
-                   estimatedDeviceQueuedRecords + maxRecPerPacket <= _dacRecordCapacity - 256)
+                   (tx.DacPosition < desiredHorizon || (sourceEndedSnap && tx.DacPosition >= parsedHorizon && (tx.PendingDacOps.Count > 0 || tx.PendingEvents.Count > 0))) &&
+                   tx.EstimatedDeviceQueuedRecords + maxRecPerPacket <= _dacRecordCapacity - 256)
             {
                 // ND6 のイベント待ち行列（容量512）が埋まりかけていて、DAC の先行分が十分あるときは、ND6 が期限の来たイベントを消化するまで新しい塊を足さない。
-                if (estimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 96) &&
-                    dacStartSent &&
-                    dacPosition > nowRelSample + 1500 &&
+                if (tx.EstimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 96) &&
+                    tx.DacStartSent &&
+                    tx.DacPosition > nowRelSample + 1500 &&
                     !sourceEndedSnap)
                 {
                     break;
@@ -454,16 +439,16 @@ public sealed partial class NdsifService
 
                 // DAC レコードを1パケット分（最大 maxRecPerPacket 件）組み立てる。
                 int recCount = 0;
-                ulong cursor = dacPosition;
+                ulong cursor = tx.DacPosition;
 
                 while (recCount < maxRecPerPacket)
                 {
-                    if (cursor >= desiredHorizon && !(sourceEndedSnap && cursor >= parsedHorizon && (pendingDacOps.Count > 0 || pendingEvents.Count > 0)))
+                    if (cursor >= desiredHorizon && !(sourceEndedSnap && cursor >= parsedHorizon && (tx.PendingDacOps.Count > 0 || tx.PendingEvents.Count > 0)))
                     {
                         break;
                     }
 
-                    if (pendingDacOps.TryPeek(out var nextOp))
+                    if (tx.PendingDacOps.TryPeek(out var nextOp))
                     {
                         ulong opTick = nextOp.Tick < cursor ? cursor : nextOp.Tick;
                         if (opTick > cursor)
@@ -480,18 +465,18 @@ public sealed partial class NdsifService
                         }
 
                         // opTick == cursor なのでこの DAC 操作を取り出す。同じティックに続く DAC 値の書き込みは最後の1つにまとめる。
-                        pendingDacOps.Dequeue();
+                        tx.PendingDacOps.Dequeue();
                         while (nextOp.Kind == DacRecord.KindDac &&
-                               pendingDacOps.TryPeek(out var sameTickOp) &&
+                               tx.PendingDacOps.TryPeek(out var sameTickOp) &&
                                sameTickOp.Kind == DacRecord.KindDac &&
                                sameTickOp.Tick <= cursor)
                         {
-                            nextOp = pendingDacOps.Dequeue();
+                            nextOp = tx.PendingDacOps.Dequeue();
                         }
 
                         // 次の操作までの待ちをこのレコードに持たせる。
                         ulong nextTickAfter;
-                        if (pendingDacOps.TryPeek(out var followingOp))
+                        if (tx.PendingDacOps.TryPeek(out var followingOp))
                         {
                             ulong followTick = followingOp.Tick < cursor ? cursor : followingOp.Tick;
                             nextTickAfter = !sourceEndedSnap && followTick > desiredHorizon ? desiredHorizon : followTick;
@@ -520,7 +505,7 @@ public sealed partial class NdsifService
                             dacRecords[recCount++] = new DacRecord(DacRecord.KindWait, 0, waitTicks);
                             cursor += waitTicks;
                         }
-                        else if (sourceEndedSnap && cursor >= parsedHorizon && pendingEvents.Count > 0 && recCount == 0)
+                        else if (sourceEndedSnap && cursor >= parsedHorizon && tx.PendingEvents.Count > 0 && recCount == 0)
                         {
                             dacRecords[recCount++] = new DacRecord(DacRecord.KindWait, 0, 1);
                             cursor += 1;
@@ -538,19 +523,19 @@ public sealed partial class NdsifService
 
                 ulong chunkEndTick = cursor;
 
-                // 2a. [dacPosition, chunkEndTick) の FM/PSG の REGISTER_EVENT（0x1D）を、この塊の DAC_DATA（0x19）より先にすべて送る。ND6 の前提として、evTick >= dacPosition（acceptedTick_）、evTick >= lastSentEventTick（lastEventTick_）、eventCount_ + count <= EVENT_CAPACITY（512）を守る。
-                while (pendingEvents.TryPeek(out var evPeek))
+                // 2a. [tx.DacPosition, chunkEndTick) の FM/PSG の REGISTER_EVENT（0x1D）を、この塊の DAC_DATA（0x19）より先にすべて送る。ND6 の前提として、evTick >= tx.DacPosition（acceptedTick_）、evTick >= tx.LastSentEventTick（lastEventTick_）、eventCount_ + count <= EVENT_CAPACITY（512）を守る。
+                while (tx.PendingEvents.TryPeek(out var evPeek))
                 {
-                    ulong evTick = evPeek.TargetSample > streamBaseSample ? (ulong)evPeek.TargetSample - streamBaseSample : 0;
-                    if (evTick < dacPosition) evTick = dacPosition;
-                    if (evTick < lastSentEventTick) evTick = lastSentEventTick;
-                    if (evTick >= chunkEndTick && !(chunkEndTick == dacPosition && evTick == dacPosition))
+                    ulong evTick = evPeek.TargetSample > tx.StreamBaseSample ? (ulong)evPeek.TargetSample - tx.StreamBaseSample : 0;
+                    if (evTick < tx.DacPosition) evTick = tx.DacPosition;
+                    if (evTick < tx.LastSentEventTick) evTick = tx.LastSentEventTick;
+                    if (evTick >= chunkEndTick && !(chunkEndTick == tx.DacPosition && evTick == tx.DacPosition))
                         break;
 
                     // イベント領域が埋まりかけたら、塊の中のイベントを1つにまとめるか、急がないイベントを後回しにする。
-                    bool coalesceChunkEvents = estimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 192);
-                    int maxEventsAllowed = (int)_dacEventCapacity - (int)estimatedDeviceQueuedEvents - 16;
-                    // いまは ND6 の512件のイベント領域にこれ以上入らない。残りは pendingEvents に置いておく（次の塊の dacPosition へ詰められる）。
+                    bool coalesceChunkEvents = tx.EstimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 192);
+                    int maxEventsAllowed = (int)_dacEventCapacity - (int)tx.EstimatedDeviceQueuedEvents - 16;
+                    // いまは ND6 の512件のイベント領域にこれ以上入らない。残りは tx.PendingEvents に置いておく（次の塊の tx.DacPosition へ詰められる）。
                     if (maxEventsAllowed <= 0)
                     {
                         break;
@@ -564,19 +549,19 @@ public sealed partial class NdsifService
                     {
                         int count = 0;
                         int batchLimit = Math.Min(60, maxEventsAllowed);
-                        while (count < batchLimit && pendingEvents.TryPeek(out var item))
+                        while (count < batchLimit && tx.PendingEvents.TryPeek(out var item))
                         {
-                            ulong itemTick = item.TargetSample > streamBaseSample ? (ulong)item.TargetSample - streamBaseSample : 0;
-                            if (itemTick < dacPosition) itemTick = dacPosition;
-                            if (itemTick < lastSentEventTick) itemTick = lastSentEventTick;
+                            ulong itemTick = item.TargetSample > tx.StreamBaseSample ? (ulong)item.TargetSample - tx.StreamBaseSample : 0;
+                            if (itemTick < tx.DacPosition) itemTick = tx.DacPosition;
+                            if (itemTick < tx.LastSentEventTick) itemTick = tx.LastSentEventTick;
 
                             bool tickMatch = coalesceChunkEvents
-                                ? (itemTick < chunkEndTick || (chunkEndTick == dacPosition && itemTick == dacPosition))
+                                ? (itemTick < chunkEndTick || (chunkEndTick == tx.DacPosition && itemTick == tx.DacPosition))
                                 : (itemTick == evTick);
                             if (!tickMatch || item.Cmd != evCmd || item.Port != evPort)
                                 break;
 
-                            pendingEvents.Dequeue();
+                            tx.PendingEvents.Dequeue();
 
                             // 同じ組の中で同じ YM2612 レジスタへの書き込みは、キーオン・オフ（0x28）を除いて最後の値にまとめる。
                             bool merged = false;
@@ -608,11 +593,11 @@ public sealed partial class NdsifService
                                 regData[i * 2 + 1] = ymBatch[i].val;
                             }
                             byte[] evPayload = BuildRegisterEventPayload(evTick, evCmd, 0, evPort, regData);
-                            SendImmediateFrameToBuffer(0x00, 0x1D, 0, evPayload, ref streamBuffer, ref streamBufferPos);
-                            lastSentEventTick = evTick;
-                            totalEventsSent += (uint)count;
-                            estimatedDeviceQueuedEvents += (uint)count;
-                            inFlightEvents.Enqueue((evTick, count));
+                            SendImmediateFrameToBuffer(0x00, 0x1D, 0, evPayload, ref tx.StreamBuffer, ref streamBufferPos);
+                            tx.LastSentEventTick = evTick;
+                            tx.TotalEventsSent += (uint)count;
+                            tx.EstimatedDeviceQueuedEvents += (uint)count;
+                            tx.InFlightEvents.Enqueue((evTick, count));
                         }
                     }
                     else if (evCmd is 0x50 or 0x30)
@@ -620,63 +605,63 @@ public sealed partial class NdsifService
                         // SN76489 のイベントも同じ条件で集めて送る。
                         int count = 0;
                         int batchLimit = Math.Min(120, maxEventsAllowed);
-                        while (count < batchLimit && pendingEvents.TryPeek(out var item))
+                        while (count < batchLimit && tx.PendingEvents.TryPeek(out var item))
                         {
-                            ulong itemTick = item.TargetSample > streamBaseSample ? (ulong)item.TargetSample - streamBaseSample : 0;
-                            if (itemTick < dacPosition) itemTick = dacPosition;
-                            if (itemTick < lastSentEventTick) itemTick = lastSentEventTick;
+                            ulong itemTick = item.TargetSample > tx.StreamBaseSample ? (ulong)item.TargetSample - tx.StreamBaseSample : 0;
+                            if (itemTick < tx.DacPosition) itemTick = tx.DacPosition;
+                            if (itemTick < tx.LastSentEventTick) itemTick = tx.LastSentEventTick;
 
                             bool tickMatch = coalesceChunkEvents
-                                ? (itemTick < chunkEndTick || (chunkEndTick == dacPosition && itemTick == dacPosition))
+                                ? (itemTick < chunkEndTick || (chunkEndTick == tx.DacPosition && itemTick == tx.DacPosition))
                                 : (itemTick == evTick);
                             if (!tickMatch || item.Cmd != evCmd || item.Port != evPort)
                                 break;
 
-                            pendingEvents.Dequeue();
+                            tx.PendingEvents.Dequeue();
                             psgBatch[count++] = item.Val;
                         }
 
                         if (count > 0)
                         {
                             byte[] evPayload = BuildRegisterEventPayload(evTick, evCmd, evPort, 0, psgBatch.Slice(0, count));
-                            SendImmediateFrameToBuffer(0x00, 0x1D, 0, evPayload, ref streamBuffer, ref streamBufferPos);
-                            lastSentEventTick = evTick;
-                            totalEventsSent += (uint)count;
-                            estimatedDeviceQueuedEvents += (uint)count;
-                            inFlightEvents.Enqueue((evTick, count));
+                            SendImmediateFrameToBuffer(0x00, 0x1D, 0, evPayload, ref tx.StreamBuffer, ref streamBufferPos);
+                            tx.LastSentEventTick = evTick;
+                            tx.TotalEventsSent += (uint)count;
+                            tx.EstimatedDeviceQueuedEvents += (uint)count;
+                            tx.InFlightEvents.Enqueue((evTick, count));
                         }
                     }
                     else
                     {
-                        pendingEvents.Dequeue();
+                        tx.PendingEvents.Dequeue();
                     }
                 }
 
                 // 2b. この塊の DAC_DATA（0x19）を送る。
-                byte[] dacPayload = BuildDacDataPayload(dacSequence, dacPosition, dacRecords.Slice(0, recCount));
-                SendImmediateFrameToBuffer(0x00, 0x19, 0, dacPayload, ref streamBuffer, ref streamBufferPos);
+                byte[] dacPayload = BuildDacDataPayload(tx.DacSequence, tx.DacPosition, dacRecords.Slice(0, recCount));
+                SendImmediateFrameToBuffer(0x00, 0x19, 0, dacPayload, ref tx.StreamBuffer, ref streamBufferPos);
 
-                dacSequence += (uint)recCount;
-                dacPosition = chunkEndTick;
-                dacStreamOpen = true;
-                estimatedDeviceQueuedRecords += (uint)recCount;
-                inFlightRecords.Enqueue((chunkEndTick, recCount));
+                tx.DacSequence += (uint)recCount;
+                tx.DacPosition = chunkEndTick;
+                tx.DacStreamOpen = true;
+                tx.EstimatedDeviceQueuedRecords += (uint)recCount;
+                tx.InFlightRecords.Enqueue((chunkEndTick, recCount));
                 packetsSentThisTurn++;
 
                 // まだ再生を始めていないのにイベント領域（512件）が65%を超えたら、ここで抜けてすぐ DAC_START を送り、ND6 に events_[512] を消化させる。
-                if (!dacStartSent && dacPosition > 0 && estimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 160))
+                if (!tx.DacStartSent && tx.DacPosition > 0 && tx.EstimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 160))
                 {
                     break;
                 }
             }
 
-            FlushStreamBuffer(streamBuffer, ref streamBufferPos);
+            FlushStreamBuffer(tx.StreamBuffer, ref streamBufferPos);
 
             // 3. 先読みが閾値に達したら（またはイベント領域を空ける必要があるか、曲が終わったら）DAC_START（0x1A）を1回送り、演奏時計を動かす。
-            if (dacStreamOpen && !dacStartSent &&
-                (dacPosition >= 2000 || _sourceEnded || (dacPosition > 0 && estimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 160))))
+            if (tx.DacStreamOpen && !tx.DacStartSent &&
+                (tx.DacPosition >= 2000 || _sourceEnded || (tx.DacPosition > 0 && tx.EstimatedDeviceQueuedEvents >= (uint)(_dacEventCapacity - 160))))
             {
-                uint leadTicks = (uint)Math.Clamp(dacPosition, 1UL, 2000UL);
+                uint leadTicks = (uint)Math.Clamp(tx.DacPosition, 1UL, 2000UL);
                 byte[] startPayload = BuildDacStartPayload(leadTicks);
                 ushort txId = _transactionCounter++;
                 byte[] startPacket = BuildFramedPacket(0x01, 0x1A, txId, startPayload);
@@ -695,34 +680,34 @@ public sealed partial class NdsifService
                 }
 
                 _playbackClock.Restart();
-                anchorPlayedTick = 0;
-                anchorStopwatchTicks = 0;
-                dacStartSent = true;
-                lastStatusQueryMs = 0;
-                statusRequestInFlight = false;
+                tx.AnchorPlayedTick = 0;
+                tx.AnchorStopwatchTicks = 0;
+                tx.DacStartSent = true;
+                tx.LastStatusQueryMs = 0;
+                tx.StatusRequestInFlight = false;
             }
 
             // 4. 曲が終わり、イベントとレコードをすべて送り終えたら DAC_END（0x1B）を送る。
-            if (_sourceEnded && dacStreamOpen && !dacEndSent && pendingDacOps.Count == 0 && pendingEvents.Count == 0 && _txQueue.IsEmpty)
+            if (_sourceEnded && tx.DacStreamOpen && !tx.DacEndSent && tx.PendingDacOps.Count == 0 && tx.PendingEvents.Count == 0 && _txQueue.IsEmpty)
             {
-                byte[] endPayload = BuildDacEndPayload(dacSequence, dacPosition);
+                byte[] endPayload = BuildDacEndPayload(tx.DacSequence, tx.DacPosition);
                 byte[] endPacket = BuildFramedPacket(0x00, 0x1B, 0, endPayload);
                 lock (_lock)
                 {
                     _activeStream?.Write(endPacket, 0, endPacket.Length);
                 }
-                dacEndSent = true;
+                tx.DacEndSent = true;
             }
 
             // 5. 実機のシリアルでは、DAC_STATUS（0x1C）を応答を待たずに定期的に要求する。応答待ちの間は間隔を広げる。
-            if (dacStartSent && _playbackClock.IsRunning && _serialPort != null)
+            if (tx.DacStartSent && _playbackClock.IsRunning && _serialPort != null)
             {
                 ulong elapsedMs = (ulong)_playbackClock.ElapsedMilliseconds;
-                ulong statusInterval = statusRequestInFlight ? 1000UL : 300UL;
-                if (elapsedMs >= lastStatusQueryMs + statusInterval)
+                ulong statusInterval = tx.StatusRequestInFlight ? 1000UL : 300UL;
+                if (elapsedMs >= tx.LastStatusQueryMs + statusInterval)
                 {
-                    lastStatusQueryMs = elapsedMs;
-                    statusRequestInFlight = true;
+                    tx.LastStatusQueryMs = elapsedMs;
+                    tx.StatusRequestInFlight = true;
                     try
                     {
                         payloadBuffer[0] = 0x01;
@@ -737,7 +722,7 @@ public sealed partial class NdsifService
             }
 
             // 6. desiredHorizon まで送り終えていたら少し待つ。
-            if (dacPosition >= desiredHorizon && !(_sourceEnded && (pendingDacOps.Count > 0 || pendingEvents.Count > 0)))
+            if (tx.DacPosition >= desiredHorizon && !(_sourceEnded && (tx.PendingDacOps.Count > 0 || tx.PendingEvents.Count > 0)))
             {
                 _txSignal.WaitOne(2);
             }
@@ -745,27 +730,7 @@ public sealed partial class NdsifService
     }
 
     /// <summary>届いている受信バイトを待たずに読み出し、枠ごとに HandleDeviceReply へ渡す。</summary>
-    private void DrainSerialRepliesNonBlocking(
-        byte[] rxScratch,
-        List<byte> rxAssembler,
-        ref bool dacStreamOpen,
-        ref bool dacStartSent,
-        ref bool dacEndSent,
-        ref uint dacSequence,
-        ref ulong dacPosition,
-        ref ulong lastSentEventTick,
-        ref ulong streamBaseSample,
-        ref bool statusRequestInFlight,
-        ref uint totalEventsSent,
-        ref uint estimatedDeviceQueuedRecords,
-        ref uint estimatedDeviceQueuedEvents,
-        ref ulong anchorPlayedTick,
-        ref long anchorStopwatchTicks,
-        Queue<(ulong EndTick, int Count)> inFlightRecords,
-        Queue<(ulong Tick, int Count)> inFlightEvents,
-        Queue<NdsifWrite> pendingEvents,
-        Queue<(ulong Tick, byte Kind, byte Val)> pendingDacOps,
-        ref byte[] streamBuffer)
+    private void DrainSerialRepliesNonBlocking(TimedTxState tx)
     {
         try
         {
@@ -779,7 +744,7 @@ public sealed partial class NdsifService
                     if (_serialPort == null || !_serialPort.IsOpen) return;
                     avail = _serialPort.BytesToRead;
                     if (avail <= 0) break;
-                    bytesRead = _serialPort.Read(rxScratch, 0, Math.Min(avail, rxScratch.Length));
+                    bytesRead = _serialPort.Read(tx.RxScratch, 0, Math.Min(avail, tx.RxScratch.Length));
                 }
 
                 if (bytesRead <= 0) break;
@@ -787,41 +752,22 @@ public sealed partial class NdsifService
                 // 区切りの0で1枠とし、解析できたら応答を処理する。長すぎる枠は捨てる。
                 for (int i = 0; i < bytesRead; i++)
                 {
-                    byte b = rxScratch[i];
+                    byte b = tx.RxScratch[i];
                     if (b == 0x00)
                     {
-                        if (rxAssembler.Count > 0)
+                        if (tx.RxAssembler.Count > 0)
                         {
-                            if (TryParseFrame(rxAssembler.ToArray(), out var msg))
+                            if (TryParseFrame(tx.RxAssembler.ToArray(), out var msg))
                             {
-                                HandleDeviceReply(
-                                    msg,
-                                    ref dacStreamOpen,
-                                    ref dacStartSent,
-                                    ref dacEndSent,
-                                    ref dacSequence,
-                                    ref dacPosition,
-                                    ref lastSentEventTick,
-                                    ref streamBaseSample,
-                                    ref statusRequestInFlight,
-                                    ref totalEventsSent,
-                                    ref estimatedDeviceQueuedRecords,
-                                    ref estimatedDeviceQueuedEvents,
-                                    ref anchorPlayedTick,
-                                    ref anchorStopwatchTicks,
-                                    inFlightRecords,
-                                    inFlightEvents,
-                                    pendingEvents,
-                                    pendingDacOps,
-                                    ref streamBuffer);
+                                HandleDeviceReply(msg, tx);
                             }
-                            rxAssembler.Clear();
+                            tx.RxAssembler.Clear();
                         }
                     }
                     else
                     {
-                        rxAssembler.Add(b);
-                        if (rxAssembler.Count > 512) rxAssembler.Clear();
+                        tx.RxAssembler.Add(b);
+                        if (tx.RxAssembler.Count > 512) tx.RxAssembler.Clear();
                     }
                 }
             }
@@ -836,31 +782,12 @@ public sealed partial class NdsifService
     /// DAC_STATUS（0x1C）の応答を処理する。
     /// 再生中なら時計の基準と溜まり量の見積もりを合わせ、異常や予期しない終了ならストリームをリセットして現在位置からやり直す。
     /// </summary>
-    private void HandleDeviceReply(
-        NdsifMessage statusResp,
-        ref bool dacStreamOpen,
-        ref bool dacStartSent,
-        ref bool dacEndSent,
-        ref uint dacSequence,
-        ref ulong dacPosition,
-        ref ulong lastSentEventTick,
-        ref ulong streamBaseSample,
-        ref bool statusRequestInFlight,
-        ref uint totalEventsSent,
-        ref uint estimatedDeviceQueuedRecords,
-        ref uint estimatedDeviceQueuedEvents,
-        ref ulong anchorPlayedTick,
-        ref long anchorStopwatchTicks,
-        Queue<(ulong EndTick, int Count)> inFlightRecords,
-        Queue<(ulong Tick, int Count)> inFlightEvents,
-        Queue<NdsifWrite> pendingEvents,
-        Queue<(ulong Tick, byte Kind, byte Val)> pendingDacOps,
-        ref byte[] streamBuffer)
+    private void HandleDeviceReply(NdsifMessage statusResp, TimedTxState tx)
     {
         if (statusResp.CommandId != 0x1C || statusResp.MessageType != 0x02)
             return;
 
-        statusRequestInFlight = false;
+        tx.StatusRequestInFlight = false;
 
         // DacStream::status は72バイトを返す（Payload[0] の状態バイトと合わせて73バイト）。
         if (statusResp.Payload.Length < 73 || statusResp.Payload[0] != 0x00 || statusResp.Payload[1] != 0x01)
@@ -876,16 +803,16 @@ public sealed partial class NdsifService
         // Running なら、基板の再生ティックを時計の基準にして、溜まり量の見積もりを実際の値に合わせる。
         if (streamState == 1)
         {
-            anchorPlayedTick = playedTick;
-            anchorStopwatchTicks = _playbackClock.ElapsedTicks;
+            tx.AnchorPlayedTick = playedTick;
+            tx.AnchorStopwatchTicks = _playbackClock.ElapsedTicks;
 
-            estimatedDeviceQueuedRecords = dacSequence >= consumedSeq ? dacSequence - consumedSeq : 0;
-            estimatedDeviceQueuedEvents = totalEventsSent >= consumedEvents ? totalEventsSent - consumedEvents : 0;
+            tx.EstimatedDeviceQueuedRecords = tx.DacSequence >= consumedSeq ? tx.DacSequence - consumedSeq : 0;
+            tx.EstimatedDeviceQueuedEvents = tx.TotalEventsSent >= consumedEvents ? tx.TotalEventsSent - consumedEvents : 0;
 
-            while (inFlightRecords.TryPeek(out var rf) && rf.EndTick <= playedTick)
-                inFlightRecords.Dequeue();
-            while (inFlightEvents.TryPeek(out var ef) && ef.Tick <= playedTick)
-                inFlightEvents.Dequeue();
+            while (tx.InFlightRecords.TryPeek(out var rf) && rf.EndTick <= playedTick)
+                tx.InFlightRecords.Dequeue();
+            while (tx.InFlightEvents.TryPeek(out var ef) && ef.Tick <= playedTick)
+                tx.InFlightEvents.Dequeue();
         }
         else if (streamState == 3 || (streamState == 2 && !_sourceEnded))
         {
@@ -906,25 +833,12 @@ public sealed partial class NdsifService
                 _baseSampleOffset = currentAbsSample;
             }
 
-            streamBaseSample = currentAbsSample;
-            dacSequence = 0;
-            dacPosition = 0;
-            lastSentEventTick = 0;
-            dacStreamOpen = false;
-            dacStartSent = false;
-            dacEndSent = false;
-            totalEventsSent = 0;
-            estimatedDeviceQueuedRecords = 0;
-            estimatedDeviceQueuedEvents = 0;
-            anchorPlayedTick = 0;
-            anchorStopwatchTicks = 0;
-            inFlightRecords.Clear();
-            inFlightEvents.Clear();
-            pendingEvents.Clear();
-            pendingDacOps.Clear();
+            tx.StreamBaseSample = currentAbsSample;
+            tx.ResetStream();
+            tx.DacStreamOpen = false;
 
             int restorePos = 0;
-            RestoreYmStateImmediate(ref streamBuffer, ref restorePos);
+            RestoreYmStateImmediate(ref tx.StreamBuffer, ref restorePos);
         }
     }
 

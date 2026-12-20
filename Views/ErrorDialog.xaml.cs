@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -37,7 +36,7 @@ public partial class ErrorDialog : RetroDialogWindow
         {
             var highlightBrush = (Brush)FindResource("HighlightText");
             var paneTextBrush = (Brush)FindResource("PaneText");
-            var mutedBrush = (Brush)FindResource("MutedText");
+            var labelBrush = (Brush)FindResource("DialogLabelText");
 
             foreach (var detail in details)
             {
@@ -49,7 +48,7 @@ public partial class ErrorDialog : RetroDialogWindow
                 var lbl = new TextBlock
                 {
                     Text = detail.Label,
-                    Foreground = mutedBrush,
+                    Foreground = labelBrush,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Grid.SetColumn(lbl, 0);
@@ -57,7 +56,7 @@ public partial class ErrorDialog : RetroDialogWindow
                 var colon = new TextBlock
                 {
                     Text = ":",
-                    Foreground = mutedBrush,
+                    Foreground = labelBrush,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Grid.SetColumn(colon, 1);

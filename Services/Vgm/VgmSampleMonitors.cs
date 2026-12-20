@@ -95,7 +95,11 @@ internal sealed class VgmExtraRegisterMonitor
         Add("OKIM6295", file.OkiM6295Clock, rate, (0xb8, 0));
         Add("K053260", file.K053260Clock, rate, (0xba, 0));
         Add("K054539", file.K054539Clock, rate);
+        // 2???K054539????????????????????? PCM09?16 ???8?????????
+        if (file.HasSecondK054539) Add("K054539 #2", file.K054539Clock, rate);
         Add("C140", file.C140Clock, rate);
+        // 2???C140??????????????0xD4 ??1???????????
+        if (file.HasSecondC140) Add("C140 #2", file.C140Clock, rate);
         Add("C352", file.C352Clock, rate);
         Add("YMF278B", file.Ymf278BClock, rate);
         Add("YMF271", file.Ymf271Clock, rate);
@@ -122,7 +126,7 @@ internal sealed class VgmExtraRegisterMonitor
     {
         uint clock = rawClock & 0x3fffffff;
         if (clock == 0) return;
-        var chip = new Chip { Name = name, Clock = clock, NativeRate = name is "RF5C68" or "RF5C164" or "K054539" ? clock / 384 : (uint)rate,
+        var chip = new Chip { Name = name, Clock = clock, NativeRate = name is "RF5C68" or "RF5C164" or "K054539" or "K054539 #2" ? clock / 384 : (uint)rate,
             Opnb = name == "YM2610" ? new VgmYm2610Activity(clock, rate) : null };
         _chips.Add(chip);
         foreach (var command in commands) _commands[command.Command] = (chip, command.Port);
@@ -374,7 +378,7 @@ internal sealed class VgmExtraRegisterMonitor
                 if (register == 4) chip.VoiceActive[channel] = (value & 0x80) != 0;
             }
         }
-        else if (chip.Name == "C140" && address is >= 0 and < 0x180)
+        else if (chip.Name is "C140" or "C140 #2" && address is >= 0 and < 0x180)
         {
             int channel = address >> 4;
             chip.VoiceUsed[channel] = true;
@@ -390,7 +394,7 @@ internal sealed class VgmExtraRegisterMonitor
                     chip.VoiceActive[channel] = (value & (1 << channel)) != 0;
                 }
         }
-        else if (chip.Name == "K054539")
+        else if (chip.Name is "K054539" or "K054539 #2")
         {
             if (address is >= 0 and < 0x100) chip.VoiceUsed[address / 0x20] = true;
             else if (address is 0x214 or 0x215)
@@ -450,9 +454,9 @@ internal sealed class VgmExtraRegisterMonitor
             "NES APU" => CaptureNes(chip, playing),
             "RF5C68" or "RF5C164" => CaptureRf5C(chip, playing),
             "MultiPCM" => CaptureMultiPcm(chip, playing),
-            "C140" => CaptureC140(chip, playing),
+            "C140" or "C140 #2" => CaptureC140(chip, playing),
             "K053260" => CaptureK053260(chip, playing),
-            "K054539" => CaptureK054539(chip, playing),
+            "K054539" or "K054539 #2" => CaptureK054539(chip, playing),
             _ => [MixedChannel(chip, playing)]
         };
     }
@@ -645,7 +649,7 @@ internal sealed class VgmExtraRegisterMonitor
             double right = rightVolume / 255.0;
             yield return new()
             {
-                Id = $"C140:{channel}", ChipName = "C140", Label = $"PCM{channel + 1:00}",
+                Id = $"{chip.Name}:{channel}", ChipName = chip.Name, Label = $"PCM{channel + 1:00}",
                 Kind = Music.MusicChannelKind.Pcm, IsInUse = chip.VoiceUsed[channel], IsKeyOn = active,
                 NoteNumber = RelativePcmNote(pitch, 0x8000), Pitch = RelativePcmPitch(pitch, 0x8000), Frequency = sampleRate,
                 Level = active ? Math.Max(left, right) : 0, Volume = Math.Max(leftVolume, rightVolume),
@@ -745,7 +749,7 @@ internal sealed class VgmExtraRegisterMonitor
             bool active = playing && chip.VoiceActive[channel] && pitch > 0;
             yield return new()
             {
-                Id = $"K054539:{channel}", ChipName = "K054539", Label = $"PCM{channel + 1:00}",
+                Id = $"{chip.Name}:{channel}", ChipName = chip.Name, Label = $"PCM{channel + 1:00}",
                 Kind = Music.MusicChannelKind.Pcm, IsInUse = true, IsKeyOn = active,
                 NoteNumber = RelativePcmNote(pitch, 0x10000), Pitch = RelativePcmPitch(pitch, 0x10000), Frequency = sampleRate,
                 Level = active ? level : 0, Volume = 255 - attenuation,

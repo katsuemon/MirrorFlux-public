@@ -5,6 +5,25 @@ namespace MirrorFlux.Models;
 /// </summary>
 public sealed class AppSettings
 {
+    /// <summary>INI読込用。キー・拡張子・表示名を初期テンプレートから補わない。</summary>
+    internal static AppSettings CreateForIni() => new()
+    {
+        KeyBindings = [], ViewerKeyBindings = [], ExtBindings = [],
+        FileFunctionLabels = new string[12], ViewerFunctionLabels = new string[12],
+        MusicFunctionLabels = new string[12]
+    };
+
+    internal string[] FunctionLabels(string viewer, bool shift) => (viewer, shift) switch
+    {
+        ("file", false) => FileFunctionLabels, ("file", true) => FileShiftFunctionLabels,
+        ("text", false) => ViewerFunctionLabels, ("text", true) => TextShiftFunctionLabels,
+        ("hex", false) => HexFunctionLabels, ("hex", true) => HexShiftFunctionLabels,
+        ("image", false) => ImageFunctionLabels, ("image", true) => ImageShiftFunctionLabels,
+        ("music", false) => MusicFunctionLabels, ("music", true) => MusicShiftFunctionLabels,
+        ("video", false) => VideoFunctionLabels, ("video", true) => VideoShiftFunctionLabels,
+        _ => throw new ArgumentOutOfRangeException(nameof(viewer))
+    };
+
     // 起動時の左右のパネルのフォルダー。
     public string LeftPath { get; set; } = @"C:\";
     public string RightPath { get; set; } = @"C:\";
@@ -52,6 +71,9 @@ public sealed class AppSettings
         set => _masterVolumePercent = Math.Clamp(value, 0, 100);
     }
 
+    // 画像ビューアから起動する実行ファイル。空欄なら未設定。
+    public string ImageEditorPath { get; set; } = string.Empty;
+
     // ファイル一覧の表示と並び順。
     public bool ShowIcons { get; set; } = true;
     public bool ShowHidden { get; set; } = false;
@@ -88,6 +110,7 @@ public sealed class AppSettings
         ["InteractionSelectionBackground"] = "#202A48",
         ["DialogBackground"] = "#000000",
         ["DialogInsetBackground"] = "#181831",
+        ["DialogLabelText"] = "#AAB6FF",
         ["ErrorText"] = "#FF8888",
         ["ViewerBlack"] = "#000000",
         ["ViewerWhite"] = "#FFFFFF",
@@ -144,13 +167,21 @@ public sealed class AppSettings
     // ファンクションキー欄の表示名（添字0がF1、12個）。INIでの名前は FunctionLabelSections を参照。
     public string[] FileFunctionLabels { get; set; } =
         ["ヘルプ", "マーク", "表示", "名前変更", "コピー", "移動", "作成", "削除", "ソート", "パス選択", "更新", "終了"];
+    public string[] FileShiftFunctionLabels { get; set; } = new string[12];
+    public string[] TextShiftFunctionLabels { get; set; } = new string[12];
+    public string[] VideoFunctionLabels { get; set; } = new string[12];
+    public string[] VideoShiftFunctionLabels { get; set; } = new string[12];
+    public string[] ImageFunctionLabels { get; set; } = new string[12];
+    public string[] ImageShiftFunctionLabels { get; set; } = new string[12];
+    public string[] HexFunctionLabels { get; set; } = new string[12];
+    public string[] HexShiftFunctionLabels { get; set; } = new string[12];
     public string[] ViewerFunctionLabels { get; set; } =
         ["ヘルプ", "検索", "次検索", "前検索", "コード", "BIN表示", "行指定", "行番号", "再読込", "折り返し", "マップ", "閉じる"];
     /// <summary>
-    /// 画像ビューアの表示名。F11には機能がないため常に空で、INIにも書かない。
+    /// サウンドビューアのShift表示名。未指定は命令名、空文字は空欄。
     /// </summary>
-    public string[] GraphicViewerFunctionLabels { get; set; } =
-        ["ヘルプ", "フィット", "前画像", "次画像", "PhotoShop", "反転", "回転", "背景", "再読込", "関連", "", "終了"];
+    public string[] MusicShiftFunctionLabels { get; set; } = new string[12];
+
     public string[] MusicFunctionLabels { get; set; } =
         ["ヘルプ", "再生/休止", "前曲", "次曲", "全曲", "リピート", "シャッフル", "停止", "ループ", "早送り", "レジスタ", "終了"];
 
@@ -159,10 +190,18 @@ public sealed class AppSettings
     /// </summary>
     internal static readonly (string Prefix, string Title, Func<AppSettings, string[]> Labels, int SkippedKey)[] FunctionLabelSections =
     [
+        ("sfn", "ファイラー Shift+F1〜F12 表示テキスト", s => s.FileShiftFunctionLabels, 0),
+        ("vsfn", "TEXT Shift+F1〜F12 表示テキスト", s => s.TextShiftFunctionLabels, 0),
+        ("vvfn", "動画 F1〜F12 表示テキスト", s => s.VideoFunctionLabels, 0),
+        ("vvsfn", "動画 Shift+F1〜F12 表示テキスト", s => s.VideoShiftFunctionLabels, 0),
+        ("ifn", "画像・PDF F1〜F12 表示テキスト", s => s.ImageFunctionLabels, 0),
+        ("isfn", "画像・PDF Shift+F1〜F12 表示テキスト", s => s.ImageShiftFunctionLabels, 0),
+        ("hfn", "HEX F1〜F12 表示テキスト", s => s.HexFunctionLabels, 0),
+        ("hsfn", "HEX Shift+F1〜F12 表示テキスト", s => s.HexShiftFunctionLabels, 0),
         ("fn", "ファンクションキー表示テキスト (F1〜F12)", s => s.FileFunctionLabels, 0),
         ("vfn", "テキストビューアー ファンクションキー表示テキスト (F1〜F12)", s => s.ViewerFunctionLabels, 0),
-        ("gvfn", "グラフィックビューアー ファンクションキー表示テキスト (F1〜F12)", s => s.GraphicViewerFunctionLabels, 11),
         ("mfn", "サウンドプレイヤー ファンクションキー表示テキスト (F1〜F12)", s => s.MusicFunctionLabels, 0),
+        ("msfn", "サウンドプレイヤー Shift+F1〜F12 表示テキスト", s => s.MusicShiftFunctionLabels, 0),
     ];
 
     /// <summary>
@@ -200,6 +239,10 @@ public sealed class AppSettings
     public Dictionary<string, string> TVSyntaxPrefixes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string TVColorUrl { get; set; } = "#69C9FF";
     public string TVColorSection { get; set; } = "#D0B2F5";
+    // [menu.名前] の外部実行メニュー。名前の大文字・小文字は区別しない。
+    public Dictionary<string, CommandMenu> CommandMenus { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    // 読み込めなかったメニューの行。起動時にログへ出す（INIには書かない）。
+    public List<string> MenuWarnings { get; } = [];
     // ジャンプリストの移動先（1～10番）。
     public SortedDictionary<int, string> JumpPaths { get; set; } = new()
     {
@@ -219,6 +262,34 @@ public sealed class AppSettings
     // 拡張子関連付けの既定（.txt ---- &textviewer; など）。音楽ファイルは修飾キーなしならサウンドバー、Shift付きならサウンドビューアで開く。
     public List<ExtBindingItem> ExtBindings { get; set; } = new()
     {
+        new ExtBindingItem(".zip", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".zip", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".7z", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".7z", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".rar", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".rar", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".lzh", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".lzh", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".lha", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".lha", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".tar", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".tar", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".tgz", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".tgz", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".gz", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".gz", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".bz2", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".bz2", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".xz", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".xz", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".arj", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".arj", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen", System.Windows.Input.ModifierKeys.Shift),
+        new ExtBindingItem(".d88", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".dim", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".hdf", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".hdm", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".hds", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
+        new ExtBindingItem(".xdf", MirrorFlux.Input.AppCommand.OpenSelected, "archiveopen"),
         new ExtBindingItem(".txt", MirrorFlux.Input.AppCommand.TextViewer, "textviewer"),
         new ExtBindingItem(".md", MirrorFlux.Input.AppCommand.TextViewer, "textviewer"),
         new ExtBindingItem(".log", MirrorFlux.Input.AppCommand.TextViewer, "textviewer"),
@@ -243,18 +314,41 @@ public sealed class AppSettings
         new ExtBindingItem(".ps1", MirrorFlux.Input.AppCommand.TextViewer, "textviewer"),
         new ExtBindingItem(".pdf", MirrorFlux.Input.AppCommand.PdfViewer, "pdfviewer"),
         new ExtBindingItem(".ai", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
-        new ExtBindingItem(".png", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
-        new ExtBindingItem(".jpg", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
-        new ExtBindingItem(".jpeg", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".avif", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".bmp", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".cb7", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".cbr", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".cbz", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".clip", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".dds", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".epub", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".exr", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".gif", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
-        new ExtBindingItem(".ico", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
-        new ExtBindingItem(".webp", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".heic", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".heif", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".ico", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".jng", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".jpeg", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".jpg", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".jxr", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".mag", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".mki", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".p2", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".pi", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".pic", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".png", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".psb", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".psd", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".q4", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".sai", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".sai2", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".tif", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".tiff", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".tim", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".tim2", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".tm2", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".wdp", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
+        new ExtBindingItem(".webp", MirrorFlux.Input.AppCommand.GraphicViewer, "graphicviewer"),
         new ExtBindingItem(".mp4", MirrorFlux.Input.AppCommand.VideoViewer, "videoviewer"),
         new ExtBindingItem(".m4v", MirrorFlux.Input.AppCommand.VideoViewer, "videoviewer"),
         new ExtBindingItem(".wmv", MirrorFlux.Input.AppCommand.VideoViewer, "videoviewer"),
@@ -305,8 +399,18 @@ public sealed class AppSettings
     public List<KeyBindingItem> KeyBindings { get; set; } =
     [
         .. MirrorFlux.Input.FunctionKeyBindings.CreateDefaults(),
+        .. MirrorFlux.Input.SoundBarCommands.CreateDefaults(),
+        new KeyBindingItem(System.Windows.Input.Key.Subtract, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.SyncPanePath, "samepath"),
+        new KeyBindingItem(System.Windows.Input.Key.Oem5, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.ChangeDirectory, "chdir"),
+        new KeyBindingItem(System.Windows.Input.Key.Up, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.MoveUp, "moveup"),
+        new KeyBindingItem(System.Windows.Input.Key.Down, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.MoveDown, "movedown"),
+        new KeyBindingItem(System.Windows.Input.Key.PageUp, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.MovePageUp, "movepageup"),
+        new KeyBindingItem(System.Windows.Input.Key.PageDown, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.MovePageDown, "movepagedown"),
+        new KeyBindingItem(System.Windows.Input.Key.Home, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.MoveHome, "movehome"),
+        new KeyBindingItem(System.Windows.Input.Key.End, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.MoveEnd, "moveend"),
+        new KeyBindingItem(System.Windows.Input.Key.Space, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.ToggleMark, "mark"),
+        new KeyBindingItem(System.Windows.Input.Key.R, System.Windows.Input.ModifierKeys.Control, MirrorFlux.Input.AppCommand.Refresh, "refresh"),
         new KeyBindingItem(System.Windows.Input.Key.Tab, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.SwitchPane, "switchpane"),
-        new KeyBindingItem(System.Windows.Input.Key.Tab, System.Windows.Input.ModifierKeys.Shift, MirrorFlux.Input.AppCommand.SwitchPane, "switchpane"),
         new KeyBindingItem(System.Windows.Input.Key.Back, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.GoParent, "parent"),
         new KeyBindingItem(System.Windows.Input.Key.Left, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.ParentLeft, "parentleft",
             FollowingCommands: [new(System.Windows.Input.Key.Left, System.Windows.Input.ModifierKeys.None, MirrorFlux.Input.AppCommand.ActivateLeftPane, "paneleft")]),

@@ -43,6 +43,9 @@ internal sealed class VgmChip : IDisposable
         internal static readonly MaskFn Mask = Bind<MaskFn>("mask");
         internal static readonly MemoryFn Memory = Bind<MemoryFn>("memory");
     }
+    /// <summary>VGM の音源の種類を ymfm で鳴らすか（ヤマハの FM 音源11種）。それ以外は mf_chips.dll で鳴らす。</summary>
+    internal static bool UsesYmfm(int type) => type is 1 or 2 or 3 or >= 6 and <= 13;
+
     /// <summary>
     /// 音源を作る。
     /// FM 系は ymfm、それ以外は mf_chips.dll で作る。
@@ -51,7 +54,7 @@ internal sealed class VgmChip : IDisposable
     internal VgmChip(int type, uint clock, byte[] header)
     {
         Type = type; Clock = clock & 0x3fffffff; _variant = (clock & 0x80000000) != 0;
-        if (type is 1 or 2 or 3 or >= 6 and <= 13) _ymfm = new YmfmChip(type, clock);
+        if (UsesYmfm(type)) _ymfm = new YmfmChip(type, clock);
         else
         {
             // MultiPCM（種類28）でヘッダーが指定すれば別のコアを使う。

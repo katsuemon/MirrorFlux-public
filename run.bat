@@ -2,14 +2,18 @@
 setlocal
 cd /d "%~dp0"
 
+REM Prefer the SDK in DOTNET_ROOT, then the machine-wide install, then PATH.
 set "DOTNET_CMD=dotnet"
 if exist "%ProgramFiles%\dotnet\dotnet.exe" (
     set "DOTNET_CMD=%ProgramFiles%\dotnet\dotnet.exe"
 )
+if defined DOTNET_ROOT if exist "%DOTNET_ROOT%\dotnet.exe" (
+    set "DOTNET_CMD=%DOTNET_ROOT%\dotnet.exe"
+)
 
-REM Keep the .NET CLI / NuGet cache outside the cloud-synced project folder
-set "DOTNET_CLI_HOME=%LOCALAPPDATA%\MirrorFlux\.dotnet"
-set "NUGET_PACKAGES=%LOCALAPPDATA%\MirrorFlux\.dotnet\.nuget\packages"
+REM Keep the .NET CLI / NuGet cache outside the project folder unless already configured
+if not defined DOTNET_CLI_HOME set "DOTNET_CLI_HOME=%LOCALAPPDATA%\MirrorFlux\.dotnet"
+if not defined NUGET_PACKAGES set "NUGET_PACKAGES=%DOTNET_CLI_HOME%\.nuget\packages"
 set "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1"
 set "DOTNET_NOLOGO=1"
 

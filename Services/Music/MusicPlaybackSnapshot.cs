@@ -95,7 +95,7 @@ public sealed record MusicPlaybackSnapshot
     public TimeSpan TotalTime { get; init; }
     public TimeSpan LoopDuration { get; init; }
     public int LoopCount { get; init; }
-    public string FmCoreName { get; init; } = "—";
+    public string SoundCoreName { get; init; } = "—";
     // 実機（NDSIF）へ出力しているボード。ND6 / ND7 / ND8 の短い名前を空白区切りで並べる。使っていなければ「—」。
     public string ExtDeviceName { get; init; } = "—";
     public string Title { get; init; } = "";

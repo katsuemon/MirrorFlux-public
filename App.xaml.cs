@@ -42,11 +42,14 @@ public partial class App : System.Windows.Application
             WriteCrashLog(e.ExceptionObject?.ToString() ?? "Unknown error");
         };
 
-        // 起動時と終了時に、アーカイブから一時展開したファイルを削除する。終了時は音楽再生も止める。
+        // 起動時と終了時に、アーカイブから一時展開したファイルを削除する。終了時は音楽再生も止める
+        // （メインウィンドウを閉じた時点でも止めている。ここは念のため。停止に失敗しても一時ファイルの削除は続ける）。
+        // App.xaml の ShutdownMode="OnMainWindowClose" で、メインウィンドウを閉じたらほかのウィンドウが残っていても終了する。
         try { Services.ArchiveService.CleanupTempFiles(); } catch { }
         Exit += (_, _) =>
         {
-            Services.Music.MusicPlaybackService.Instance.Dispose();
+            try { Services.Music.MusicPlaybackService.Instance.Dispose(); }
+            catch (Exception ex) { WriteCrashLog("終了時の再生停止に失敗しました: " + ex); }
             try { Services.ArchiveService.CleanupTempFiles(); } catch { }
         };
     }

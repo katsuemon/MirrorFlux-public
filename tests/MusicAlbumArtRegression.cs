@@ -36,7 +36,7 @@ internal static class MusicAlbumArtRegression
     {
         string root = Path.Combine(Path.GetTempPath(), "mf-album-art-" + Guid.NewGuid().ToString("N"));
         var player = new Player();
-        var viewer = new MusicPlayerControl(player);
+        var viewer = new MusicPlayerControl(player, bindings: MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults());
         try
         {
             string a = Path.Combine(root, "a"), b = Path.Combine(root, "b"), empty = Path.Combine(root, "empty");
@@ -147,6 +147,7 @@ internal static class MusicAlbumArtRegression
 
     private sealed class Player : IMusicPlaybackService
     {
+        public int VolumePercent { get; set; } = 50;
         public string? CurrentFilePath { get; private set; }
         public bool IsPlaying { get; private set; }
         public bool IsPaused { get; private set; }

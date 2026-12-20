@@ -136,12 +136,8 @@ private static async Task<(int Copied, int Skipped, int Errors)> CopyDirectoryRe
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var job = FileOperationJob.Current;
-        long size = 0;
-        try { size = new FileInfo(sourceFilePath).Length; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        job?.BeginFile(sourceFilePath, size);
-        try { return await CopyFileCoreAsync(sourceFilePath, destFilePath, conflictResolver, context, logAction, cancellationToken); }
-        finally { job?.EndFile(); }
+        return await FileOperationJob.TrackFileAsync(sourceFilePath, -1, _ =>
+            CopyFileCoreAsync(sourceFilePath, destFilePath, conflictResolver, context, logAction, cancellationToken));
     }
 
     /// <summary>

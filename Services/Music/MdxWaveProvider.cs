@@ -283,21 +283,23 @@ public sealed class MdxWaveProvider : IPlaybackWaveProvider
         for (int i = 0; i < 8; i++)
         {
             var ch = _core.FmChannels[i];
-            // 音量から表示レベルを、ノート＋3を光らせる鍵とする。
+            // 音量から表示レベルを、ノート＋15を実音程に対応する光らせる鍵とする。
             int att = (ch.Volume & 0x80) != 0 ? ch.Volume & 0x7f : VolumeTable[ch.Volume & 0x0f];
             double level = Math.Clamp((127 - att) / 127.0, 0, 1);
-            int? midi = ch.CurrentNote is int note ? Math.Clamp(note + 3, 0, 127) : null;
+            int? midi = ch.CurrentNote is int note ? Math.Clamp(note + 15, 0, 127) : null;
             // 0x20 のレジスタはビット6が左、ビット7が右。表示用の値に並べ替える。
             int pan = StereoPan.FromOpm(ch.PanFlCon);
             double? finePitch = null;
             // 細かい音程はレジスタの KC/KF から求める。ハードウェアの PM が効いていてキーオン直後でなければ、ymfm の位相増分から求めた値を使う（レジスタの値から1.5半音以上離れたら使わない）。
-            if (midi is int key)
+            if (midi.HasValue)
             {
-                double regPitch = MusicPitch.AlignOctave(MusicPitch.FromOpm(_core.OpmRegisters[0x28 + i], _core.OpmRegisters[0x30 + i], OpmClock), key);
+                // Keep the actual OPM octave; aligning to the held start note would
+                // wrap a portamento at +/-6 semitones.
+                double regPitch = MusicPitch.FromOpm(_core.OpmRegisters[0x28 + i], _core.OpmRegisters[0x30 + i], OpmClock);
                 bool hasHwPm = ((_core.OpmRegisters[0x38 + i] >> 4) & 7) != 0 && (_core.OpmRegisters[0x19] & 0x7f) != 0;
                 bool isKeyOnAttack = _fmKeyOnReset[i] || !ch.IsKeyOn;
                 double? ymfmPitch = (!isKeyOnAttack && hasHwPm && MusicPitch.FromOpmPhaseStep(_opmPhaseSteps[i], OpmClock) is double yp)
-                    ? MusicPitch.AlignOctave(yp, key)
+                    ? yp
                     : null;
                 finePitch = ymfmPitch is double p && Math.Abs(p - regPitch) <= 1.5 ? p : regPitch;
                 if (ch.IsKeyOn) _fmKeyOnReset[i] = false;
@@ -311,7 +313,7 @@ public sealed class MdxWaveProvider : IPlaybackWaveProvider
                 Kind = MusicChannelKind.Fm,
                 IsHardwareOutput = FmOnHardware,
                 NoteNumber = midi,
-                // ディチューン・ポルタメント・MXDRVのピッチLFO・ymfmのハードLFO PMを反映した連続ピッチ。光らせる鍵（ドライバーのノート+3）はOPMの実際の音程より1オクターブ低い表記のため、線もオクターブ単位で鍵に合わせる。
+                // ディチューン・ポルタメント・MXDRVのピッチLFO・ymfmのハードLFO PMを反映した連続ピッチ。緑は楽譜の開始音、線は実音程を使う（開始音に近いオクターブへ丸めない）。
                 Pitch = finePitch,
                 IsKeyOn = ch.IsKeyOn,
                 KeyGeneration = _fmKeyGens[i],
@@ -391,7 +393,13 @@ public sealed class MdxWaveProvider : IPlaybackWaveProvider
                 AuxiliaryFileStatus = _file.PdxData != null ? "PDX: " + System.IO.Path.GetFileName(_file.PdxResolvedPath) + " | " + ArchiveService.GetOriginalViewPath(_file.PdxResolvedPath) : string.IsNullOrWhiteSpace(_file.PdxFileName) ? "PDX: NONE" : "PDX: MISSING " + _file.PdxFileName + " (FM ONLY)",
                 CurrentTime = TimeSpan.FromSeconds(_renderedFrames / (double)Rate),
                 LoopCount = _core.LoopCount,
-                FmCoreName = FmOnHardware ? "—" : "ymfm",
+                // FM は ymfm、PDX の音は自前の PCM8 ミキサーで鳴らす。実機へ送っている側は出さない。
+                SoundCoreName = (FmOnHardware, PcmOnHardware) switch
+                {
+                    (false, _) => "ymfm + PCM8",
+                    (true, false) => "PCM8",
+                    _ => "—",
+                },
                 ExtDeviceName = FmOnHardware ? "ND8" : "—",
                 Channels = _keyboardActivity.Apply(channels),
                 SpectrumLevels = spectrumLevels,

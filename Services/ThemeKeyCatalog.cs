@@ -77,6 +77,7 @@ internal static class ThemeKeyCatalog
         purposes.Add("InteractionSelectionBackground", "選択項目の背景");
         purposes.Add("DialogBackground", "ダイアログ全体の背景");
         purposes.Add("DialogInsetBackground", "ダイアログ内の入れ子エリア背景");
+        purposes.Add("DialogLabelText", "ダイアログの見出し・説明の文字");
         purposes.Add("ErrorText", "エラー文字");
         purposes.Add("ViewerBlack", "ビューアの黒背景");
         purposes.Add("ViewerWhite", "ビューアの白背景");

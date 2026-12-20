@@ -16,7 +16,7 @@ internal static class ViewerFunctionBindingRegression
             ViewerFunctionBindings.Viewers.All(viewer => new[] { ModifierKeys.None, ModifierKeys.Shift }.All(modifiers =>
                 Enumerable.Range(1, 12).All(number => functionDefaults.Count(b => b.Viewer == viewer && b.Modifiers == modifiers && b.Number == number) == 1))),
             "Every viewer defines all normal and Shift function keys");
-        check(generalDefaults.Length > 0 && generalDefaults.All(b => b.Viewer is "video" or "music" && b.Number == 0) &&
+        check(generalDefaults.Length > 0 && generalDefaults.All(b => b.Viewer is "video" or "music" or "text" or "hex" or "image" && b.Number == 0) &&
             generalDefaults.Select(b => (b.Viewer, b.InputKey, b.Modifiers)).Distinct().Count() == generalDefaults.Length &&
             generalDefaults.Any(b => b.Viewer == "music" && b.InputKey == Key.T && b.Command == "titles"),
             "General-key defaults belong to the video and sound viewers without duplicates (T switches VGM titles)");
@@ -41,10 +41,7 @@ internal static class ViewerFunctionBindingRegression
             >KEY_F3 ---c &findprevious;
             [keys.hex]
             >KEY_F5 -s-- &endian;
-            [keys.graphic]
-            >KEY_F2 ---- &next;
-            >KEY_F3 -s-- &rotate;
-            [keys.pdf]
+            [keys.image]
             >KEY_F2 ---- &fitwidth;
             >KEY_F3 -s-- &next;
             [keys.music]
@@ -61,7 +58,7 @@ internal static class ViewerFunctionBindingRegression
         var store = new SettingsStore(path);
         var settings = store.Load().Settings;
         check(settings.KeyBindings.Last(b => b.Key == Key.F2).Command == AppCommand.Sort, "Viewer and unknown sections never leak into file mappings");
-        check(ViewerFunctionBindings.Resolve(settings.ViewerKeyBindings, "text", 3, ModifierKeys.None)?.Command == "findnext", "Invalid cross-viewer command retains default");
+        check(ViewerFunctionBindings.Resolve(settings.ViewerKeyBindings, "text", 3, ModifierKeys.None)== null, "Invalid cross-viewer command does not introduce an implicit binding");
         var music = settings.ViewerKeyBindings.Where(b => b.Viewer == "music" && b.InputKey != null).ToArray();
         check(music.LastOrDefault(b => b.InputKey == Key.T && b.Modifiers == ModifierKeys.None)?.Command == "none" &&
             music.LastOrDefault(b => b.InputKey == Key.Y && b.Modifiers == ModifierKeys.Shift)?.Command == "titles" &&
@@ -83,7 +80,7 @@ internal static class ViewerFunctionBindingRegression
         normal = shifted = 0;
         vm.FunctionShiftPressed = true;
         vm.ExecuteFunctionKeyAsync(2).GetAwaiter().GetResult();
-        check(normal == 2 && shifted == 0 && vm.Fn02Label == vm.Settings.ViewerFunctionLabels[1], "Text Shift button can invoke normal search action");
+        check(normal == 2 && shifted == 0 && vm.Fn02Label == ViewerFunctionBindings.FindAction("text", "search")!.Label, "Text Shift button can invoke normal search action");
         normal = shifted = 0;
         vm.ExecuteViewerFunctionKey(12, ModifierKeys.None);
         check(normal == 0 && shifted == 0, "Disabled viewer close key emits no action");
@@ -93,7 +90,7 @@ internal static class ViewerFunctionBindingRegression
         vm.ExecuteFunctionKeyAsync(5).GetAwaiter().GetResult();
         check(shifted == 7 && vm.Fn05Label == "Endian", "HEX has independent Shift command and label");
         vm.IsHexViewer = false;
-        foreach (var (viewer, expectedNormal, expectedShift) in new[] { ("graphic", 4, 7), ("pdf", 5, 4), ("music", 8, 2) })
+        foreach (var (viewer, expectedNormal, expectedShift) in new[] { ("graphic", 5, 4), ("pdf", 5, 4), ("music", 8, 2) })
         {
             vm.IsGraphicViewer = viewer == "graphic";
             vm.IsPdfViewer = viewer == "pdf";

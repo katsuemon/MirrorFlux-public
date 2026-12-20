@@ -64,6 +64,15 @@ public partial class MainWindow : Window
         _viewModel.ViewerFunctionKeyRequested += OnViewerFunctionKeyRequested;
 
         MiniPlayerView.ExpandRequested += OnMiniPlayerExpandRequested;
+        MiniPlayerView.VolumeChanged += volume => _viewModel.StatusMessage = $"音量: {volume}%";
+        _viewModel.SoundBarCommandRequested += (command, repeat) =>
+        {
+            if (MiniPlayerView.IsVisible) MiniPlayerView.ExecuteCommand(command, repeat);
+        };
+        MainViewerHost.MusicDriveRequested += (_, _) =>
+        {
+            if (MainViewerHost.CurrentViewer is MusicPlayerControl music) OpenMusicDriveMenu(music);
+        };
 
         // ビューアの状態表示をステータス欄へ写し、閉じる要求とテキストファイルの前後移動を受ける。
         MainViewerHost.StatusChanged += (_, _) =>
@@ -102,8 +111,15 @@ public partial class MainWindow : Window
         EnableDarkMode();
         StartupWindowPlacement.Apply(this);
         // 再生したままスリープすると復帰後に応答しなくなることがあるため、スリープに入る前に再生中の曲を止める。
-        _suspendGuard = new MirrorFlux.Services.Music.SuspendPlaybackGuard(this, StopPlaybackForSuspend, RestoreWindowHeightAfterResume);
-        Closed += (_, _) => _suspendGuard?.Dispose();
+        _suspendGuard = new MirrorFlux.Services.Music.SuspendPlaybackGuard(this, StopPlaybackForSuspend, OnResumedFromSuspend);
+        // 復帰後にディスプレイが戻ったとき、元の位置へ戻し直す。利用者が自分で動かしたら戻しをやめる。
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(ResumePlacementHook);
+        Closed += (_, _) =>
+        {
+            _suspendGuard?.Dispose();
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        };
     }
 
     private MirrorFlux.Services.Music.SuspendPlaybackGuard? _suspendGuard;
@@ -111,20 +127,81 @@ public partial class MainWindow : Window
     private Rect? _positionBeforeSuspend;
     private int _suspendGeneration;
 
-    /// <summary>復帰後、Windows の画面配置が落ち着いてから元の高さを適用する。</summary>
+    // 復帰後に元の位置へ戻し続ける期限（Environment.TickCount64）。画面の構成が変わるたびに延ばし、利用者がウィンドウを動かしたら終える。
+    private long _resumeRestoreUntil;
+    private bool _resumeRestored;
+    private static readonly int[] ResumeRestoreDelays = [750, 2000, 5000, 10000, 20000, 40000, 60000];
+    private const int ResumeRestoreWindowMs = 60000;
+
+    /// <summary>
+    /// 復帰後、元の位置と高さに戻す。復帰の直後はディスプレイがまだ戻らず仮の小さな画面しかないことがあるので、
+    /// 元の位置を表示できる画面が戻るまで待ってから、ちょうど元の位置へ戻す（途中で画面内へ押し込まない）。
+    /// 待つ間は何度か試し、画面の構成が変わったときにも試す。Windows が後から動かしたときも、期限内なら戻す。
+    /// 最後まで元の画面が戻らなければ（モニターを外したなど）、いちばん近い画面の中へ収める。
+    /// </summary>
     private void RestoreWindowHeightAfterResume()
     {
         int generation = _suspendGeneration;
-        void Restore()
+        _resumeRestored = false;
+        _resumeRestoreUntil = Environment.TickCount64 + ResumeRestoreWindowMs;
+        Dispatcher.InvokeAsync(() => TryRestoreAfterResume(generation, false), DispatcherPriority.ApplicationIdle);
+        foreach (int delay in ResumeRestoreDelays)
         {
-            if (generation != _suspendGeneration) return;
-            RestoreWindowHeight();
-            StartupWindowPlacement.RestorePosition(this, _positionBeforeSuspend);
+            var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(delay) };
+            bool final = delay == ResumeRestoreDelays[^1];
+            timer.Tick += (_, _) => { timer.Stop(); TryRestoreAfterResume(generation, final); };
+            timer.Start();
         }
-        Dispatcher.InvokeAsync(Restore, DispatcherPriority.ApplicationIdle);
-        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(750) };
-        timer.Tick += (_, _) => { timer.Stop(); Restore(); };
-        timer.Start();
+    }
+
+    /// <summary>
+    /// 復帰後の1回分の試み。元の位置を表示できる画面があれば高さと位置を戻す。
+    /// final（最後の試み）までに一度も戻せなければ、いちばん近い画面の中へ収める。
+    /// </summary>
+    private void TryRestoreAfterResume(int generation, bool final)
+    {
+        if (generation != _suspendGeneration || !IsLoaded || Environment.TickCount64 > _resumeRestoreUntil + 1000) return;
+        if (_positionBeforeSuspend is not Rect saved)
+        {
+            // スリープ前が最小化・最大化だったときは、位置は戻さず高さだけ戻す。
+            if (!_resumeRestored) { RestoreWindowHeight(); _resumeRestored = true; }
+            return;
+        }
+        if (StartupWindowPlacement.CanRestoreNow(saved))
+        {
+            RestoreWindowHeight();
+            StartupWindowPlacement.TryRestoreExactPosition(this, saved);
+            _resumeRestored = true;
+        }
+        else if (final && !_resumeRestored)
+        {
+            RestoreWindowHeight();
+            StartupWindowPlacement.RestorePosition(this, saved);
+            _resumeRestored = true;
+        }
+    }
+
+    /// <summary>復帰後の期限内に画面の構成が変わったら（ディスプレイが戻ったなど）、期限を延ばしてもう一度戻す。</summary>
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (Environment.TickCount64 > _resumeRestoreUntil) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (Environment.TickCount64 > _resumeRestoreUntil) return;
+            _resumeRestoreUntil = Environment.TickCount64 + ResumeRestoreWindowMs;
+            int generation = _suspendGeneration;
+            TryRestoreAfterResume(generation, false);
+            var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(1500) };
+            timer.Tick += (_, _) => { timer.Stop(); TryRestoreAfterResume(generation, false); };
+            timer.Start();
+        });
+    }
+
+    /// <summary>利用者がウィンドウの移動・大きさ変更を始めたら（WM_ENTERSIZEMOVE）、復帰後の位置戻しをやめる。</summary>
+    private IntPtr ResumePlacementHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == 0x0231) _resumeRestoreUntil = 0;
+        return IntPtr.Zero;
     }
 
     private void RestoreWindowHeight()
@@ -141,11 +218,25 @@ public partial class MainWindow : Window
     {
         _suspendGeneration++;
         _positionBeforeSuspend = StartupWindowPlacement.CapturePosition(this);
+        // 動画は一時停止する。再生したままだと、復帰後に表示が固まることがある。
+        if (MainViewerHost.CurrentViewer is VideoViewerControl video && video.PauseForSuspend())
+            _viewModel.AddLog("スリープに入るため、動画を一時停止しました", "INFO");
         var music = MirrorFlux.Services.Music.MusicPlaybackService.Instance;
         bool wasPlaying = music.IsPlaying || music.IsPaused;
         music.Stop();
         if (!wasPlaying) return;
         _viewModel.AddLog("スリープに入るため、再生中の曲を停止しました", "INFO");
+    }
+
+    /// <summary>
+    /// スリープから復帰したら、ウィンドウの位置と高さを戻し、左右のパネルのフォルダー監視を作り直して一覧を更新する。
+    /// ネットワークドライブや取り外せるドライブでは、スリープ中に監視が止まっていることがあるため。
+    /// </summary>
+    private void OnResumedFromSuspend()
+    {
+        RestoreWindowHeightAfterResume();
+        _leftDirectoryMonitor?.Restart();
+        _rightDirectoryMonitor?.Restart();
     }
 
     /// <summary>
@@ -361,7 +452,7 @@ public partial class MainWindow : Window
         bool forceVideoViewer = false)
     {
         // 開けたときは、どの種類のビューアかと状態表示を反映する。
-        if (MainViewerHost.Open(filePath, forceGraphicViewer, forceTextViewer, forceVgmPlayer, forcePdfViewer, forceHexViewer, _viewModel.ActivePane, forceVideoViewer, _viewModel.Settings))
+        if (MainViewerHost.Open(filePath, _viewModel.Settings, forceGraphicViewer, forceTextViewer, forceVgmPlayer, forcePdfViewer, forceHexViewer, _viewModel.ActivePane, forceVideoViewer))
         {
             _viewModel.IsViewerActive = true;
             _viewModel.IsGraphicViewer = MainViewerHost.IsGraphicViewer;
@@ -510,18 +601,6 @@ public partial class MainWindow : Window
         // ビューア表示中のキー処理。
         if (_viewModel.IsViewerActive)
         {
-            // サウンドビューアではLでドライブ選択を開く。ファンクションキーはビューア用の割り当てで処理する。
-            if (key == Key.L && Keyboard.Modifiers == ModifierKeys.None && MainViewerHost.CurrentViewer is MirrorFlux.Controls.MusicPlayerControl music)
-            {
-                e.Handled = true; OpenMusicDriveMenu(music); return;
-            }
-            if (key >= Key.F1 && key <= Key.F12)
-            {
-                e.Handled = true;
-                _viewModel.ExecuteViewerFunctionKey(key - Key.F1 + 1, Keyboard.Modifiers);
-                return;
-            }
-
             // 検索や行番号指定などの入力欄を表示中は、文字入力とEnter確定・Esc中止を優先する。
             if (MainViewerHost.IsPromptActive)
             {
@@ -532,6 +611,13 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (key >= Key.F1 && key <= Key.F12)
+            {
+                e.Handled = true;
+                _viewModel.ExecuteViewerFunctionKey(key - Key.F1 + 1, Keyboard.Modifiers, e.IsRepeat);
+                return;
+            }
+
             // ビューア自身が処理したキーはここで終える。
             if (MainViewerHost.HandleKeyDown(e))
             {
@@ -539,31 +625,20 @@ public partial class MainWindow : Window
                 return;
             }
 
-            // 動画ビューアのキーは閉じる操作も含めてすべて [keys.video] の割り当てに任せる。
-            if (MainViewerHost.IsVideoViewer) { e.Handled = true; return; }
-
-            // その他のビューアは Esc・Q・V・Enter で閉じる。
-            if (key == Key.Escape || key == Key.Q || key == Key.V || key == Key.Return || key == Key.Enter)
-            {
-                e.Handled = true;
-                _viewModel.CloseViewer();
-                return;
-            }
-
+            // 未定義キーには共通の終了操作やWPFの既定操作を補わない。
+            e.Handled = true;
             return;
         }
 
-        // 割り当てのないキーは、サウンドバー表示中ならその操作として試す。
         if (!_keyBindings.TryResolve(key, Keyboard.Modifiers, out var command))
         {
-            if (MiniPlayerView.IsVisible && MiniPlayerView.HandleShortcut(key, Keyboard.Modifiers, e.IsRepeat))
-                e.Handled = true;
+            e.Handled = true;
             return;
         }
 
         // コマンドを実行し、パネル切り替えならフォーカスを、それ以外は選択項目の表示位置を整える。
         e.Handled = true;
-        await _viewModel.ExecuteAsync(command);
+        await _viewModel.ExecuteAsync(command, e.IsRepeat);
 
         if (command.Command is AppCommand.SwitchPane or AppCommand.ActivateLeftPane or AppCommand.ActivateRightPane ||
             command.FollowingCommands?.Any(c => c.Command is AppCommand.SwitchPane or AppCommand.ActivateLeftPane or AppCommand.ActivateRightPane) == true)
@@ -600,16 +675,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void LeftSortBadge_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    /// <summary>パネルの見出しの並び順表示をクリックしたら、そのパネルの並び順メニューを開く。</summary>
+    private async void SortBadge_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        await _viewModel.OpenSortMenuAsync(_viewModel.LeftPane);
-    }
-
-    private async void RightSortBadge_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        e.Handled = true;
-        await _viewModel.OpenSortMenuAsync(_viewModel.RightPane);
+        if ((sender as FrameworkElement)?.DataContext is FilePaneViewModel pane)
+            await _viewModel.OpenSortMenuAsync(pane);
     }
 
     private void LogLevelBadge_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -674,15 +745,30 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 終了時に時計を止めて設定を保存する。保存できなかったときは理由を知らせる。
+    /// 終了時に、まず再生を止めてから時計を止め、設定を保存する。保存できなかったときは理由を知らせる。
     /// </summary>
     private void Window_Closed(object? sender, EventArgs e)
     {
+        // 保存エラーの表示は閉じるまで待つので、その間も鳴り続けないよう先に止める。
+        StopPlaybackForExit();
         _clockTimer.Stop();
         if (!_viewModel.SaveSettings(out var error) && _viewModel.CanSaveSettings && error is not null)
         {
             MessageBox.Show(error, "MirrorFlux", MessageBoxButton.OK, MessageBoxImage.Information);
         }
+    }
+
+    /// <summary>
+    /// 終了時に音楽と動画を止める。表示中のビューアを閉じてサウンドビューアの曲送り（全曲・リピート）のタイマーを止め、
+    /// 再生サービスを閉じて、鳴っている曲・一時停止中の曲・NanoDrive への出力を止める（以後は再生を始めない）。
+    /// App.Exit でも閉じるが、メインウィンドウが閉じた時点で止めておく。
+    /// </summary>
+    private void StopPlaybackForExit()
+    {
+        try { MainViewerHost.CurrentViewer?.Close(); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+        try { MirrorFlux.Services.Music.MusicPlaybackService.Instance.Dispose(); }
+        catch (Exception ex) { App.WriteCrashLog("終了時の再生停止に失敗しました: " + ex); }
     }
 
     /// <summary>

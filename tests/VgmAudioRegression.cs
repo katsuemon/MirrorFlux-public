@@ -394,6 +394,27 @@ internal static class VgmAudioRegression
                 "Namco C140 exposes relative PCM pitch, playback rate and pan per voice");
         }
 
+        // C140?2?????1???????????2??????2??????1???????????
+        var dualC140 = new List<byte>();
+        dualC140.AddRange([0xd4, 0, 0, 0xff, 0xd4, 0, 1, 0xff, 0xd4, 0, 2, 0x80,
+            0xd4, 0, 3, 0, 0xd4, 0, 5, 0x80,
+            0xd4, 0x80, 0x10, 0xff, 0xd4, 0x80, 0x11, 0xff, 0xd4, 0x80, 0x12, 0x40,
+            0xd4, 0x80, 0x13, 0, 0xd4, 0x80, 0x15, 0x80]);
+        Wait(dualC140, Rate); dualC140.Add(0x66);
+        var dualC140File = VgmFile.Load(File(dualC140, (0xa8, 8000000u | 0x40000000)), "Dual C140")!;
+        check(dualC140File.SoundSourceDisplay.Contains("Namco C140 x2"), "Dual C140 header is shown as Namco C140 x2");
+        using (var displayProvider = new IndependentVgmWaveProvider(dualC140File))
+        {
+            displayProvider.Read(new byte[4096], 0, 4096);
+            var channels = displayProvider.GetSnapshot().MusicChannels.Where(c => c.IsInUse).ToArray();
+            var first = channels.Where(c => c.ChipName == "C140").ToArray();
+            var second = channels.Where(c => c.ChipName == "C140 #2").ToArray();
+            check(first.Length == 1 && first[0].Id == "C140:0" && first[0].IsKeyOn && first[0].NoteNumber == 60 && first[0].Level > 0,
+                "Dual C140 keeps first chip voice 0 on its own lane");
+            check(second.Length == 1 && second[0].Id == "C140 #2:1" && second[0].IsKeyOn && second[0].NoteNumber == 48 && second[0].Level > 0,
+                "Dual C140 second chip drives its own keyboard lane and level meter");
+        }
+
         var c140Duration = new List<byte>();
         const int c140SampleLength = 16000;
         var c140Rom = new byte[8 + c140SampleLength];
@@ -434,6 +455,27 @@ internal static class VgmAudioRegression
             var channel = displayProvider.GetSnapshot().MusicChannels.Single(c => c.Id == "K054539:0");
             check(channel.IsKeyOn && channel.NoteNumber == 60 && channel.Frequency > 0 && channel.Pan == 3,
                 "Konami K054539 exposes relative PCM pitch, playback rate and pan per voice");
+        }
+
+        // 2??????Mystic Warriors ?????1???????????2??????????
+        var dualK054539 = new List<byte>();
+        dualK054539.AddRange([0xd3, 0, 0, 0, 0xd3, 0, 1, 0, 0xd3, 0, 2, 1,
+            0xd3, 0, 3, 0, 0xd3, 0, 5, 0x10, 0xd3, 2, 0x14, 1,
+            0xd3, 0x80, 0x20, 0, 0xd3, 0x80, 0x21, 0, 0xd3, 0x80, 0x22, 2,
+            0xd3, 0x80, 0x23, 0, 0xd3, 0x80, 0x25, 0x10, 0xd3, 0x82, 0x14, 2]);
+        Wait(dualK054539, Rate); dualK054539.Add(0x66);
+        var dualK054539File = VgmFile.Load(File(dualK054539, (0xa0, 18432000u | 0x40000000)), "Dual K054539")!;
+        check(dualK054539File.SoundSourceDisplay.Contains("K054539 x2"), "Dual K054539 header is shown as K054539 x2");
+        using (var displayProvider = new IndependentVgmWaveProvider(dualK054539File))
+        {
+            displayProvider.Read(new byte[4096], 0, 4096);
+            var channels = displayProvider.GetSnapshot().MusicChannels;
+            var first = channels.Where(c => c.ChipName == "K054539").ToArray();
+            var second = channels.Where(c => c.ChipName == "K054539 #2").ToArray();
+            check(first.Length == 1 && first[0].Id == "K054539:0" && first[0].IsKeyOn && first[0].NoteNumber == 60 && first[0].Level > 0,
+                "Dual K054539 keeps first chip voice 0 on its own lane");
+            check(second.Length == 1 && second[0].Id == "K054539 #2:1" && second[0].IsKeyOn && second[0].NoteNumber == 72 && second[0].Level > 0,
+                "Dual K054539 second chip drives its own keyboard lane and level meter");
         }
 
         var c352Display = new List<byte>();

@@ -25,8 +25,12 @@ internal static class IllustratorViewerRegression
         string ini = Path.Combine(root, "ai.ini");
         File.WriteAllText(ini, ".png ---- &graphicviewer;\n");
         var settings = new SettingsStore(ini).Load().Settings;
-        check(settings.ExtBindings.Any(b => b.Extension == ".ai" && b.Command == AppCommand.GraphicViewer),
-            "existing INI receives AI image association");
+        check(!settings.ExtBindings.Any(b => b.Extension.Equals(".ai", StringComparison.OrdinalIgnoreCase)),
+            "existing INI does not gain an unlisted AI association");
+        string templateCopy = Path.Combine(root, "ai-default.ini");
+        File.Copy(Path.GetFullPath("mf.default.ini"), templateCopy, overwrite: true);
+        check(new SettingsStore(templateCopy).Load().Settings.ExtBindings.Any(b => b.Extension == ".ai" && b.Command == AppCommand.GraphicViewer),
+            "default INI opens AI files in the image viewer");
         File.WriteAllText(ini, ".AI ---- &textviewer;\n");
         settings = new SettingsStore(ini).Load().Settings;
         check(settings.ExtBindings.Count(b => b.Extension.Equals(".ai", StringComparison.OrdinalIgnoreCase)) == 1 &&
@@ -41,7 +45,7 @@ internal static class IllustratorViewerRegression
             using (var stream = File.Create(png)) encoder.Save(stream);
 
             var host = new ViewerHost();
-            check(host.Open(ai) && host.IsGraphicViewer && !host.IsPdfViewer, "AI opens in graphic viewer");
+            check(host.Open(ai, new MirrorFlux.Models.AppSettings()) && host.IsGraphicViewer && !host.IsPdfViewer, "AI opens in graphic viewer");
             var viewer = (GraphicViewerControl)host.CurrentViewer!;
             await viewer.PendingLoad;
             check(IsColor(viewer, red: true) && viewer.StatusText.Contains("Artboard 1/2"),
@@ -122,6 +126,27 @@ internal static class IllustratorViewerRegression
             check(extracted != null && viewer.Load(extracted), "AI extracts from archive into graphic viewer");
             await viewer.PendingLoad;
             check(IsColor(viewer, red: true), "archived AI renders artwork");
+            viewer.Close();
+
+            string comic = Path.Combine(root, "pages.cbz");
+            using (var pages = ZipFile.Open(comic, ZipArchiveMode.Create))
+            {
+                pages.CreateEntryFromFile(png, "10.png");
+                pages.CreateEntryFromFile(png, "2.png");
+            }
+            check(viewer.Load(comic), "CBZ starts loading in the image viewer");
+            await viewer.PendingLoad;
+            check(viewer.StatusText.Contains("2.png") && Bitmap(viewer).PixelWidth == 16, "CBZ shows the first page");
+            viewer.ExecuteFunctionKey(4);
+            await viewer.PendingLoad;
+            check(viewer.StatusText.Contains("10.png") && viewer.FilePath == comic, "F4 advances inside the comic");
+            viewer.ExecuteImageCommand("first");
+            viewer.ExecuteImageCommand("last");
+            await viewer.PendingLoad;
+            check(viewer.StatusText.Contains("10.png"), "Last page wins after rapid comic navigation");
+            viewer.ExecuteFunctionKey(3);
+            await viewer.PendingLoad;
+            check(viewer.StatusText.Contains("2.png"), "F3 returns to the previous page");
             viewer.Close();
 
             string large = Path.Combine(root, "large.ai");

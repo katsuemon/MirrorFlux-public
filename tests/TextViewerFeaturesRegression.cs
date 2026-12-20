@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ICSharpCode.AvalonEdit;
 using MirrorFlux.Controls;
+using MirrorFlux.Input;
 using MirrorFlux.Models;
 using MirrorFlux.Services;
 using MirrorFlux.Services.Music;
@@ -18,10 +19,8 @@ internal static class TextViewerFeaturesRegression
 {
     public static void Run(Action<bool, string> check)
     {
-        MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_DELETE ---- &delete;", out var legacyDelete);
-        MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_ENTER ---- &extexrc;", out var legacyExec);
-        check(legacyDelete != null && MirrorFlux.Input.IniKeyParser.FormatLine(legacyDelete).Contains("&filedelete;"), "Legacy delete definitions save with canonical filedelete spelling");
-        check(legacyExec != null && MirrorFlux.Input.IniKeyParser.FormatLine(legacyExec).Contains("&extexec;"), "Legacy extexrc definitions save with corrected extexec spelling");
+        check(!MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_DELETE ---- &delete;", out _), "Removed delete command alias is rejected");
+        check(!MirrorFlux.Input.IniKeyParser.TryParseLine(">KEY_ENTER ---- &extexrc;", out _), "Removed extexrc command alias is rejected");
         check(ViewerSearch.Text("one ONE one", "one", false, false).Count == 3 && ViewerSearch.Text("one ONE one", "one", false, true).Count == 2, "Text search respects case option and counts all matches");
         check(ViewerSearch.Text("x12\nx34", @"x\d+", true, false).Count == 2, "Regular expression search spans the whole document");
         check(ViewerSearch.Bytes([1, 2, 3, 1, 9, 3], ViewerSearch.ParseBytes("01 ?? 03")).Count == 2, "HEX byte pattern supports wildcard and independent matches");
@@ -59,11 +58,21 @@ internal static class TextViewerFeaturesRegression
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
         if (failure != null) throw failure;
     }
+    /// <summary>
+    /// 初期INIのビューア割り当て。キーはINIに書いたものだけが効くため、操作のテストはこれを渡す。
+    /// </summary>
+    private static IReadOnlyList<ViewerFunctionBinding> DefaultViewerBindings(string root)
+    {
+        string path = Path.Combine(root, "viewer-default-" + Guid.NewGuid().ToString("N") + ".ini");
+        File.Copy(Path.GetFullPath("mf.default.ini"), path);
+        return new SettingsStore(path).Load().Settings.ViewerKeyBindings;
+    }
+
     private static async Task Exercise(Action<bool, string> check)
     {
         string root = Path.Combine(Path.GetTempPath(), "MF-viewer-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var viewer = new TextViewerControl { Width = 1100, Height = 650, FontSize = 14 };
+        var viewer = new TextViewerControl(DefaultViewerBindings(root)) { Width = 1100, Height = 650, FontSize = 14 };
         viewer.Resources["PaneText"] = new SolidColorBrush(Color.FromRgb(196, 200, 218));
         viewer.Resources["MutedText"] = new SolidColorBrush(Color.FromRgb(128, 140, 168));
         viewer.Resources["ScreenBackground"] = Brushes.Black;
@@ -97,15 +106,18 @@ internal static class TextViewerFeaturesRegression
             using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("MF-text-navigation-test") { Width = 1, Height = 1 }))
             {
                 System.Windows.Input.KeyEventArgs Key(System.Windows.Input.Key key) => new(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key);
-                editor.Select(3, 8);
+                editor.CaretOffset = editor.Document.GetLineByNumber(2).Offset + 1;
+                int start = editor.Document.GetLineByNumber(2).Offset, end = editor.Document.GetLineByNumber(2).EndOffset;
                 check(viewer.HandleKeyDown(Key(System.Windows.Input.Key.End), System.Windows.Input.ModifierKeys.None) &&
-                    editor.CaretOffset == editor.Document.TextLength && editor.SelectionLength == 0,
-                    "End moves to document end and clears the previous selection");
-                check(viewer.HandleKeyDown(Key(System.Windows.Input.Key.Home), System.Windows.Input.ModifierKeys.None) && editor.CaretOffset == 0,
-                    "Home moves to document start");
-                check(!viewer.HandleKeyDown(Key(System.Windows.Input.Key.Home), System.Windows.Input.ModifierKeys.Shift) &&
-                    !viewer.HandleKeyDown(Key(System.Windows.Input.Key.End), System.Windows.Input.ModifierKeys.Control),
-                    "Modified Home/End retain native selection and navigation");
+                    editor.CaretOffset == end && editor.SelectionLength == 0, "End moves to current line end");
+                check(viewer.HandleKeyDown(Key(System.Windows.Input.Key.Home), System.Windows.Input.ModifierKeys.None) && editor.CaretOffset == start,
+                    "Home moves to current line start");
+                check(viewer.HandleKeyDown(Key(System.Windows.Input.Key.End), System.Windows.Input.ModifierKeys.Shift) && editor.SelectionLength == end - start,
+                    "Shift End selects to current line end");
+                check(viewer.HandleKeyDown(Key(System.Windows.Input.Key.End), System.Windows.Input.ModifierKeys.Control) && editor.CaretOffset == editor.Document.TextLength,
+                    "Ctrl End moves to document end");
+                check(viewer.HandleKeyDown(Key(System.Windows.Input.Key.Home), System.Windows.Input.ModifierKeys.Control) && editor.CaretOffset == 0,
+                    "Ctrl Home moves to document start");
             }
             string boundaryPath = Path.Combine(root, "utf8-boundary.txt");
             string boundaryText = new string('a', 65534) + "日本語\n末尾";
@@ -169,7 +181,12 @@ internal static class TextViewerFeaturesRegression
             var sourceStore = new SettingsStore(Path.Combine(root, "source-settings.ini"));
             File.WriteAllText(sourceStore.SettingsPath, ".txt ---- &textviewer;\n%tvColorUrl #55AAFF\n");
             var sourceSettings = sourceStore.Load().Settings;
-            check(new[] { ".c", ".cpp", ".h", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".doc", ".man", ".text" }.All(ext => sourceSettings.ExtBindings.Any(b => b.Extension == ext && b.Command == MirrorFlux.Input.AppCommand.TextViewer)), "Existing INI gains C C++ header and documentation viewer associations");
+            string[] sourceExtensions = [".c", ".cpp", ".h", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".doc", ".man", ".text"];
+            check(!sourceExtensions.Any(ext => sourceSettings.ExtBindings.Any(b => b.Extension == ext)), "Existing INI does not gain unlisted extension associations");
+            string templateCopy = Path.Combine(root, "source-default.ini");
+            File.Copy(Path.GetFullPath("mf.default.ini"), templateCopy, overwrite: true);
+            var templateSettings = new SettingsStore(templateCopy).Load().Settings;
+            check(sourceExtensions.All(ext => templateSettings.ExtBindings.Any(b => b.Extension == ext && b.Command == MirrorFlux.Input.AppCommand.TextViewer)), "Default INI opens C C++ header and documentation files in the text viewer");
             check(new[] { "c", "cpp", "h", "cc", "cxx", "hpp", "hh", "hxx" }.All(ext => sourceSettings.TVSyntaxMappings[ext] == "cpp"), "C and C++ extensions map to embedded CPP syntax");
             check(sourceStore.TrySave(sourceSettings, out _) && sourceStore.Load().Settings.TVColorUrl == "#55AAFF", "URL highlight color survives INI roundtrip");
             editor.Text = "https://example.com/test";
@@ -391,7 +408,7 @@ internal static class TextViewerFeaturesRegression
     private static async Task VerifyColorToggleAndExternalOpen(string root, Action<bool, string> check)
     {
         string path = Path.Combine(root, "color-toggle.ini"); await File.WriteAllTextAsync(path, "[section]\nx=1\n");
-        var control = new TextViewerControl(); control.Load(path, false);
+        var control = new TextViewerControl(DefaultViewerBindings(root)); control.Load(path, false);
         var editor = (TextEditor)control.FindName("Editor");
         using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("MF-system-key-test") { Width = 1, Height = 1 }))
         {

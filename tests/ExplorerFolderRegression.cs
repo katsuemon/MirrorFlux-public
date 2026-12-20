@@ -13,6 +13,11 @@ internal static class ExplorerFolderRegression
         string parent = Directory.CreateDirectory(Path.Combine(root, "explorer-folders")).FullName;
         string folder = Directory.CreateDirectory(Path.Combine(parent, "日本語 folder, name")).FullName;
         var vm = new MainViewModel(new SettingsStore(Path.Combine(root, "explorer.ini")));
+        // ビューア下の見出しも、分かれた濁点を1文字にまとめて出す。
+        vm.ViewerStatusText = "ラジオ.JPG  1.2 MB";
+        vm.ViewerLocationText = "ページ 1/3";
+        check(vm.ViewerStatusText == "ラジオ.JPG  1.2 MB" && vm.ViewerLocationText == "ページ 1/3",
+            "viewer status line shows NFD names composed");
         await vm.ActivePane.LoadAsync(parent);
         ProcessStartInfo? launched = null;
         vm.ExplorerLauncher = request => launched = request;

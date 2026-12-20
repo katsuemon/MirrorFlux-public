@@ -1,15 +1,8 @@
-using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
 using MirrorFlux.Controls;
-using MirrorFlux.Input;
 using MirrorFlux.Models;
 using MirrorFlux.Services;
-using MirrorFlux.Services.Music;
 
 namespace MirrorFlux.ViewModels;
 

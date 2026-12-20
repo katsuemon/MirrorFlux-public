@@ -1,76 +1,62 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
-using ImageMagick;
+using Iris.Imaging;
 
 namespace MirrorFlux.Services;
 
-/// <summary>
-/// 画像ファイルを WPF の画像に読み込む。Windows のコーデックと ImageMagick を形式に応じて使い分ける。
-/// </summary>
 internal static class ImageFileDecoder
 {
     internal const string WindowsCodecMessage =
-        "HEIC/HEIFの表示にはWindowsの対応画像コーデックが必要です。コーデックが未導入、またはファイルをデコードできません。";
+        "このHEIC/HEIFを読み込めません。HEVC圧縮の画像にはWindowsのHEIF画像拡張機能とHEVCビデオ拡張機能が必要です。";
+    internal const string AvifCodecMessage =
+        "AVIFを読み込めません。WindowsのAV1ビデオ拡張機能とHEIF画像拡張機能を確認してください。";
     private static readonly HashSet<string> WindowsCodecExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".heic", ".heif", ".heics", ".heifs", ".hif", ".avci", ".avcs" };
-    private static readonly HashSet<string> NativePreferredExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { ".webp", ".avif", ".psd", ".dds", ".exr" };
+    internal static BitmapSource Decode(string filePath) =>
+        Decode(filePath, () => new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
 
-    /// <summary>
-    /// 画像を読み込む。HEIC/HEIF は Windows のコーデックだけで読み、WebP などは ImageMagick を先に使い、
-    /// それ以外は Windows のコーデックで読めなければ ImageMagick で読む。
-    /// </summary>
-    internal static BitmapSource Decode(string filePath)
+    internal static BitmapSource Decode(string filePath, Func<Stream> open)
     {
-        // HEIC/HEIF は Windows のコーデックが必要。読めなければその旨を伝える。
-        string extension = Path.GetExtension(filePath);
+        string extension = Path.GetExtension(filePath).ToLowerInvariant();
+        // HEVC の復号は Windows のみ。非圧縮・JPEG 2000 の HEIF は内蔵の処理でも読める。
         if (WindowsCodecExtensions.Contains(extension))
         {
-            try { return DecodeWindows(filePath); }
-            catch (Exception ex) when (IsDecodeFailure(ex))
-            { throw new NotSupportedException(WindowsCodecMessage, ex); }
+            try
+            {
+                using var stream = open();
+                return ImageDecoder.FromStream(stream);
+            }
+            catch (Exception wic) when (IsFormatFailure(wic))
+            {
+                try { return ImageDecoder.Decode(filePath, open); }
+                catch (Exception iris) when (IsFormatFailure(iris))
+                {
+                    throw new NotSupportedException(WindowsCodecMessage, iris);
+                }
+            }
         }
-        // ImageMagick を優先する形式。
-        if (NativePreferredExtensions.Contains(extension)) return DecodeNative(filePath);
-        // まず Windows のコーデックで読み、失敗したら ImageMagick で読む。
-        try { return DecodeWindows(filePath); }
-        catch (Exception ex) when (IsDecodeFailure(ex)) { return DecodeNative(filePath); }
+        try
+        {
+            return ImageDecoder.Decode(filePath, open);
+        }
+        catch (Exception ex) when (extension == ".avif" && IsFormatFailure(ex))
+        {
+            throw new NotSupportedException(AvifCodecMessage, ex);
+        }
+        catch (Exception ex) when (extension != ".svg" && IsFormatFailure(ex))
+        {
+            using var stream = open();
+            var bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+            try { return FreeImageReader.Decode(bytes); }
+            catch (NotSupportedException fallback)
+            {
+                throw new InvalidDataException("画像の形式またはデータ構成に対応していません。", fallback);
+            }
+        }
     }
 
-    private static bool IsDecodeFailure(Exception error) =>
-        error is NotSupportedException or FileFormatException or COMException;
-
-    /// <summary>
-    /// Windows のコーデックで読み込む。
-    /// </summary>
-    private static BitmapSource DecodeWindows(string path)
-    {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        return ReadBitmap(stream);
-    }
-
-    /// <summary>
-    /// ImageMagick で読み込み、PNG に変換してから WPF の画像にする。
-    /// </summary>
-    private static BitmapSource DecodeNative(string path)
-    {
-        using var image = new MagickImage(path);
-        using var stream = new MemoryStream(image.ToByteArray(MagickFormat.Png));
-        return ReadBitmap(stream);
-    }
-
-    /// <summary>
-    /// ストリームから画像を読み切り、フリーズして返す。読み終えた後はストリームを閉じてよい。
-    /// </summary>
-    private static BitmapSource ReadBitmap(Stream stream)
-    {
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.StreamSource = stream;
-        bitmap.EndInit();
-        bitmap.Freeze();
-        return bitmap;
-    }
+    private static bool IsFormatFailure(Exception error) =>
+        error is NotSupportedException or FileFormatException or COMException or InvalidDataException or EndOfStreamException;
 }

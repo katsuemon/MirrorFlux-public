@@ -3,8 +3,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Ports;
-using System.Text;
-using MirrorFlux.Services.Vgm;
 
 namespace MirrorFlux.Services.Hardware;
 
@@ -90,8 +88,7 @@ internal sealed partial class NdsifRegisterLink : IDisposable
                     // ポートを開いて機種名を問い合わせ、結果を記録する。
                     port = NdsifPortCatalog.Open(portName, 50);
                     probe = new NdsifRegisterLink(port, target);
-                    byte[] info = probe.Request(0x02, []);
-                    string? name = info.Length >= 1 && info.Length >= info[0] + 1 ? Encoding.UTF8.GetString(info, 1, info[0]) : null;
+                    string? name = NdsifStartupProbe.ReadName(probe._port, ref probe._transaction, isUsb);
                     NdsifPortCatalog.Remember(ports, portName, name, isUsb);
                     identified = name != null;
                     if (!NdsifPortCatalog.IsModel(name, target)) continue;

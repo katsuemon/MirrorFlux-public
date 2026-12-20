@@ -13,13 +13,13 @@ The user interface and the bundled documentation are in Japanese.
 ## Features
 
 - **Keyboard first**: everything works from the cursor keys, Tab, F1–F12 and single-letter keys. Every key binding can be changed in `mf.ini`.
-- **Archives as folders**: open ZIP, LZH/LHA, 7Z, RAR, TAR, GZ and more like ordinary folders. ZIP, LZH/LHA, 7Z and TAR also support adding and deleting files, creating folders inside them, and creating new archives from marked items. No separate 7-Zip installation is needed.
-- **Safe file operations**: copy, move and delete ask for confirmation first. When a file with the same name exists, it compares size, date and content, and lets you overwrite, update, rename, auto-number or skip. Copies are completed in a temporary file before replacing the target, so a failure never damages the original.
+- **Archives as folders**: open ZIP, LZH/LHA, 7Z, RAR, TAR, GZ and more like ordinary folders. ZIP, LZH/LHA, 7Z and TAR also support adding and deleting files, creating folders inside them, and creating new archives from marked items. PC-88, PC-98 and X68000 floppy disk images (D88, DIM, XDF, HDM) and X68000 hard disk images (HDF, HDS) can be browsed too. No separate 7-Zip installation is needed.
+- **Safe file operations**: copy, move and delete ask for confirmation first. When a file with the same name exists, it compares size, date and content, and lets you overwrite, update, rename, auto-number or skip. A failed copy never damages the original.
 - **Operation log**: the bottom of the window lists the full path and result of every copied, moved or deleted file, one line each.
-- **Viewers**: built-in text viewer (syntax colouring and hex view), image viewer, PDF viewer and video viewer (using Windows' own playback).
+- **Viewers**: built-in text viewer (syntax colouring and hex view), image viewer, PDF viewer and video viewer. Browse images in EPUB, CBZ, CBR and CB7 books. HEIC/HEIF and AVIF may require Windows extensions.
 - **Video game music player**: plays VGM/VGZ, S98, MDX/PDX, NSF/NSFE, GBS, HES, SPC, KSS, AY, GYM and SAP, as well as ordinary audio files. Chiptunes show each part on a keyboard, level meters and a spectrum, and playback can continue in the sound bar beside the file list.
 - **NanoDrive 6 / 7 / 8 hardware output**: send the sound chips of VGM, VGZ and S98 files to NanoDrive and hear them on real chips (ND6: SN76489, YM2612; ND7: YM2413, YM2203, YM3812, YM3526, YMF262, AY-3-8910; ND8: YM2151, OKIM6258). The ND8 also plays MDX (FM and the PDX PCM). All three can be used at once.
-- **Portable**: `mf.exe` is a single file that includes the .NET runtime, so no installation is needed. Settings are stored in `mf.ini` next to the EXE; the registry is not used.
+- **Portable**: `mf.exe` is a single file, and no installation is needed. Settings are stored in `mf.ini` next to the EXE; the registry is not used.
 
 ## Requirements
 
@@ -36,9 +36,10 @@ The user interface and the bundled documentation are in Japanese.
 | Key | Action |
 | :--- | :--- |
 | `↑` / `↓` | Move the cursor |
-| `←` / `→` / `Tab` | Switch between the left and right panes |
+| `←` / `→` | Toward the outer edge: go to the parent folder. Toward the other pane: switch panes |
+| `Tab` | Switch between the left and right panes (`&switchpane;`) |
 | `Enter` | Open a folder or archive / open a file according to its extension setting |
-| `Shift+Enter` | Open with the Shift extension setting (or the Windows file association if none) |
+| `Shift+Enter` | Folders open in Explorer. Files open with the Shift extension setting (or the Windows file association if none) |
 | `Backspace` | Go to the parent folder (also leaves an archive) |
 | `Space` / `F2` | Mark / unmark |
 | `A` / `Shift+A` | Mark all / clear marks |
@@ -49,7 +50,7 @@ The user interface and the bundled documentation are in Japanese.
 | `Esc` | Cancel the running copy, move, delete and so on (asks first) |
 | `K` / `F7` | Create a folder |
 | `R` / `F4` | Change name, attributes and modified date |
-| `V` / `Shift+V` / `F3` | Text viewer / hex viewer |
+| `V` / `Shift+V` / `F3` | `V` opens the text viewer, `Shift+V` the hex viewer, `F3` the viewer for the file type |
 | `G` | Image viewer |
 | `I` | Filter by name |
 | `J` / `Shift+J` / `F10` | Go to a typed path / jump to a saved path |
@@ -65,6 +66,8 @@ Inside each viewer and the music player, `F1` shows its own list of keys.
 
 ## Settings
 
+See the [accepted key names](docs/ini-reference.md#受け付けるキー名一覧), [per-screen commands](docs/ini-reference.md#画面別のini命令表), and [extension commands](docs/ini-reference.md#拡張子設定で使える命令) (Japanese). Commands accept only the canonical names in the tables; command aliases are not supported. Key-name aliases remain available. Symbol keys use readable names such as KEY_PLUS, KEY_MINUS, KEY_SLASH, KEY_PIPE and KEY_BACKSLASH; older key names remain readable. All viewers and the sound bar use explicit INI bindings; dialogs and search/jump input keep their fixed keys.
+
 Settings live in `mf.ini` next to `mf.exe`. Edit it with a text editor and restart the application. Every setting and its default is listed, with comments, in [mf.default.ini](mf.default.ini).
 
 - **Key bindings**: change the `>KEY_...` lines. `----` is no modifier, `-s--` Shift, `--a-` Alt, `---c` Ctrl, and `&none;` disables the key.
@@ -72,7 +75,7 @@ Settings live in `mf.ini` next to `mf.exe`. Edit it with a text editor and resta
   >KEY_F2  ---- &filerename;
   >KEY_F12 ---- &none;
   ```
-  Viewer keys are set in the `[keys.text]`, `[keys.hex]`, `[keys.graphic]`, `[keys.pdf]`, `[keys.music]` and `[keys.video]` sections.
+  Viewer keys are set in the `[keys.text]`, `[keys.hex]`, `[keys.image]` (shared by images and PDF), `[keys.music]` and `[keys.video]` sections.
 - **Launching external applications from a key**: in the file list, a key can run a program with arguments instead of a built-in `&...;` command.
   ```ini
   >KEY_E -s-- C:\Tools\viewer.exe %markfiles;
@@ -84,8 +87,18 @@ Settings live in `mf.ini` next to `mf.exe`. Edit it with a text editor and resta
   - Quote paths and arguments that contain spaces. Fixed arguments such as `--new-window` can be added.
   - A relative program path is resolved from the folder of `mf.exe`; a bare name is looked up on the Windows search path.
   - Files inside an archive are passed as temporary extracted copies. Saving them in the external program does not update the archive.
+  - With `%path`, `%stem`, `%base` (full path without the extension) and similar, the program runs once per target file. `%files` uses the cursor file when nothing is marked; `%cursor` is always the item under the cursor. `%otherdir` (the other pane's folder) and `%otherbase` (that folder plus the name without the extension) write output into the other pane.
+- **External command menus**: list items in `[menu.name]` and bind `&menu name;` to a key to choose one from a small menu.
+  ```ini
+  [keys.file]
+  >KEY_H -s-- &menu video;
 
-  See the [file list documentation](docs/file-list.md) (Japanese) for details.
+  [menu.video]
+  title=Video conversion
+  >1 "to mp4" ffmpeg -hide_banner -n -i %path %{base}_conv.mp4;
+  >2 "to mov" ffmpeg -hide_banner -n -i %path %{base}_conv.mov;
+  ```
+  See [docs/file-list.md](docs/file-list.md) (Japanese) for all variables and menu options.
 - **Opening by extension**: lines such as `.txt ---- &textviewer;` choose the viewer for each extension and modifier.
 - **Colours**: the `%theme_...` lines change each screen colour.
 
@@ -100,7 +113,7 @@ See [external data](docs/external-data.txt) for details.
 
 ## Playing on NanoDrive
 
-1. Connect NanoDrive 6 / 7 / 8 to the PC by USB. Each NanoDrive appears as its own COM port.
+1. Connect NanoDrive 6 / 7 / 8 to the PC by USB.
 2. In the `[GME]` section of `mf.ini`, set the NanoDrives you use to `true`, then restart MirrorFlux.
    ```ini
    [GME]
@@ -110,7 +123,7 @@ See [external data](docs/external-data.txt) for details.
    ```
 3. When a VGM, VGZ or S98 file (or MDX, on the ND8) plays, MirrorFlux finds the NanoDrives automatically and plays each supported chip on its NanoDrive. Chips sent to a NanoDrive are not played on the PC. The sound viewer's `EXT DEVICE:` line shows the NanoDrives in use (for example `ND6 ND8`).
 
-- Chips or clocks a NanoDrive does not support are played on the PC.
+- Chips a NanoDrive does not support are played on the PC.
 - Unplugging a NanoDrive during playback does not close the application; NanoDrives are searched again from the next track.
 - Even with no audio output device in Windows, a song plays on the NanoDrives alone if at least one of its chips can be sent to a NanoDrive.
 

@@ -96,6 +96,12 @@ internal static class ArchiveCreateRegression
         var loaded = new SettingsStore(config).Load().Settings;
         var keys = new KeyBindingService();
         keys.ApplyBindings(loaded.KeyBindings);
+        check(!keys.TryResolve(Key.A, ModifierKeys.None, out _) && !keys.TryResolve(Key.A, ModifierKeys.Control, out _) &&
+              !keys.TryResolve(Key.I, ModifierKeys.None, out _),
+            "legacy INI does not gain unlisted file-list shortcuts");
+        string templateCopy = Path.Combine(root, "archive-default.ini");
+        File.Copy(Path.GetFullPath("mf.default.ini"), templateCopy, overwrite: true);
+        keys.ApplyBindings(new SettingsStore(templateCopy).Load().Settings.KeyBindings);
         check(keys.TryResolve(Key.A, ModifierKeys.None, out var markAll) &&
               markAll.Command == AppCommand.MarkAll &&
               keys.TryResolve(Key.A, ModifierKeys.Shift, out var clear) &&
@@ -104,7 +110,7 @@ internal static class ArchiveCreateRegression
               create.Command == AppCommand.Archive &&
               keys.TryResolve(Key.I, ModifierKeys.None, out var search) &&
               search.Command == AppCommand.IncrementalSearch,
-            "legacy INI gains the new file-list shortcuts");
+            "default INI binds the file-list mark, archive and search shortcuts");
 
         File.WriteAllText(config, ">KEY_A -s-- &archive;\n>KEY_A ---c &markall;\n");
         var custom = new SettingsStore(config).Load().Settings;

@@ -31,7 +31,7 @@
     <DockPanel>
       <controls:RetroDialogHeader DockPanel.Dock="Top" TitleText="アーカイブ作成" />
       <StackPanel Margin="18,12,18,14">
-        <TextBlock x:Name="CountText" Foreground="{DynamicResource MutedText}" Margin="0,0,0,9" />
+        <TextBlock x:Name="CountText" Foreground="{DynamicResource DialogLabelText}" Margin="0,0,0,9" />
         <!-- 形式・ファイル名・圧縮率の入力欄。 -->
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

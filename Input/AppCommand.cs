@@ -49,10 +49,20 @@ public enum AppCommand
     View,
     MarkClear,
     ExternalProgram,
+    CommandMenu,
     VideoViewer,
     OperationCancel,
     ParentLeft,
-    ParentRight
+    ParentRight,
+    SoundPause,
+    SoundStop,
+    SoundExpand,
+    SoundPrevious,
+    SoundNext,
+    SoundBackward,
+    SoundForward,
+    VolumeUp,
+    VolumeDown
 }
 
 /// <summary>

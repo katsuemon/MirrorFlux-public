@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Windows;
-using System.Windows.Input;
 using System.Windows.Threading;
 using MirrorFlux.Input;
 using MirrorFlux.Models;
@@ -19,6 +18,8 @@ public sealed partial class MainViewModel
     internal const int OperationWaitingLines = 2;
 
     private readonly SemaphoreSlim _fileOperationGate = new(1, 1);
+    // ファイルごとの外部実行は別の順番待ち。外部実行どうしは1つずつ、ファイル操作とは並んで動く。
+    private readonly SemaphoreSlim _externalOperationGate = new(1, 1);
     private readonly object _fileJobsSync = new();
     private readonly List<FileOperationJob> _fileJobs = [];
     private DispatcherTimer? _operationTimer;
@@ -35,12 +36,15 @@ public sealed partial class MainViewModel
         IReadOnlyList<FileEntry>? planItems = null, bool recursePlan = true)
     {
         job ??= new FileOperationJob("処理", ActivePane.CurrentPath, null, 0);
+        // 実行中・待ちの間は、操作がなくても Windows が自動でスリープしないようにする（長いコピーや変換を途中で止めないため）。
+        using var keepAwake = KeepAwake.Acquire("MirrorFlux: ファイル操作・外部実行の実行中");
         Interlocked.Increment(ref _runningFileOperations);
         lock (_fileJobsSync) _fileJobs.Add(job);
         RefreshOperationPanel();
+        var gate = job.IsExternal ? _externalOperationGate : _fileOperationGate;
         try
         {
-            await _fileOperationGate.WaitAsync();
+            await gate.WaitAsync();
             try
             {
                 job.MarkRunning();
@@ -54,7 +58,7 @@ public sealed partial class MainViewModel
                     }
                 });
             }
-            finally { _fileOperationGate.Release(); }
+            finally { gate.Release(); }
         }
         finally
         {
@@ -68,11 +72,14 @@ public sealed partial class MainViewModel
         IReadOnlyList<FileEntry>? planItems = null, bool recursePlan = true) =>
         RunFileOperationAsync(async () => { await work(); return true; }, job, planItems, recursePlan);
 
-    /// <summary>実行中のファイル操作（なければnull）。</summary>
+    /// <summary>中止の対象と進行欄の詳しい表示に使う実行中の操作。ファイル操作を優先し、なければ外部実行（どちらもなければnull）。</summary>
     internal FileOperationJob? RunningFileJob
     {
-        get { lock (_fileJobsSync) return _fileJobs.FirstOrDefault(job => job.IsRunning); }
+        get { lock (_fileJobsSync) return PrimaryRunning(_fileJobs); }
     }
+
+    private static FileOperationJob? PrimaryRunning(IEnumerable<FileOperationJob> jobs) =>
+        jobs.FirstOrDefault(job => job.IsRunning && !job.IsExternal) ?? jobs.FirstOrDefault(job => job.IsRunning);
 
     /// <summary>
     /// 実行中のファイル操作を、確認してから中止する（&amp;opcancel;）。待ちの作業はそのあと順に実行する。
@@ -185,21 +192,7 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>中止キーの表示名（例：Esc）。割り当てがなければ空。</summary>
-    private string OperationKeyName()
-    {
-        var binding = Settings.KeyBindings.LastOrDefault(b => b.Command == AppCommand.OperationCancel);
-        if (binding == null) return "";
-        string key = binding.Key switch
-        {
-            Key.Escape => "Esc",
-            Key.Return => "Enter",
-            Key.Back => "BS",
-            _ => binding.Key.ToString()
-        };
-        string modifiers = (binding.Modifiers.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") +
-            (binding.Modifiers.HasFlag(ModifierKeys.Alt) ? "Alt+" : "") + (binding.Modifiers.HasFlag(ModifierKeys.Shift) ? "Shift+" : "");
-        return modifiers + key;
-    }
+    private string OperationKeyName() => KeyBindingDisplay.KeysFor(Settings.KeyBindings, AppCommand.OperationCancel);
 
     /// <summary>進行欄の各行の文字列。</summary>
     internal sealed record OperationPanelLines(string Header, string KeyHint, string Summary, string CurrentPath, string CurrentSize,
@@ -218,6 +211,7 @@ public sealed partial class MainViewModel
         "アーカイブ追加" => ("Adding to archive", "Add to archive"),
         "アーカイブ内の削除" => ("Deleting in archive", "Delete in archive"),
         "アーカイブ内のフォルダー作成" => ("Creating folder in archive", "Create folder in archive"),
+        "外部実行" => ("Running external program", "External program"),
         _ => ("Processing", "Process"),
     };
 
@@ -227,7 +221,7 @@ public sealed partial class MainViewModel
     internal static OperationPanelLines BuildOperationPanel(IReadOnlyList<FileOperationJob> jobs, string keyName)
     {
         const string gap = "  ";
-        var running = jobs.FirstOrDefault(job => job.IsRunning) ?? jobs[0];
+        var running = PrimaryRunning(jobs) ?? jobs[0];
         int position = jobs.ToList().IndexOf(running) + 1;
         var s = running.GetSnapshot(OperationUpcomingLines);
         var kind = OperationKindText(s.Kind);
@@ -264,6 +258,13 @@ public sealed partial class MainViewModel
         {
             int index = jobs.ToList().IndexOf(job) + 1;
             string target = job.Destination == null ? job.Source : $"{job.Source} → {job.Destination}";
+            // 並んで動いている外部実行は「Running」と進み具合（済んだ件数）を出す。
+            if (job.IsRunning)
+            {
+                var (done, total) = job.Counts;
+                string progress = total >= 0 ? $"{done:N0} / {Plural(total, "file")}" : Plural(job.ItemCount, "item");
+                return $"Running {index}/{jobs.Count}{gap}{OperationKindText(job.Kind).Noun}{gap}{target} ({progress})";
+            }
             return $"Waiting {index}/{jobs.Count}{gap}{OperationKindText(job.Kind).Noun}{gap}{target} ({Plural(job.ItemCount, "item")})";
         }).ToList();
         int hiddenWaiting = jobs.Count - 1 - waiting.Count;

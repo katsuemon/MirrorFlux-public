@@ -9,7 +9,9 @@ internal static class ShiftFunctionLabelRegression
 {
     public static void Run(string root, Action<bool, string> check)
     {
-        var vm = new MainViewModel(new SettingsStore(Path.Combine(root, "shift-labels.ini"))) { IsViewerActive = true };
+        var store = new SettingsStore(Path.Combine(root, "shift-labels.ini"));
+        check(store.TrySave(new AppSettings(), out _), "Write explicit bindings for Shift display fixture");
+        var vm = new MainViewModel(store) { IsViewerActive = true };
         string normal = vm.Fn02Label; int notifications = 0;
         vm.PropertyChanged += (_, e) => { if (e.PropertyName?.StartsWith("Fn") == true) notifications++; };
         vm.FunctionShiftPressed = true;
@@ -23,9 +25,10 @@ internal static class ShiftFunctionLabelRegression
         vm.FunctionShiftPressed = false;
         check(vm.Fn02Label == normal, "Releasing Shift restores configured normal labels");
         vm.FunctionShiftPressed = true; vm.IsGraphicViewer = true;
-        check(vm.Fn02Label == vm.Settings.GraphicViewerFunctionLabels[1], "Viewer with no Shift functions retains ordinary labels");
+        check(vm.Fn02Label == "", "Shared image viewer has no implicit Shift function label");
         vm.IsGraphicViewer = false; vm.IsMusicPlayerViewer = true;
-        check(vm.Fn02Label == vm.Settings.MusicFunctionLabels[1], "Music viewer keeps its configured labels while Shift held");
+        vm.Settings.MusicShiftFunctionLabels[1] = "音楽Shift";
+        check(vm.Fn02Label == "音楽Shift", "Music Shift labels are independent of normal labels");
         vm.IsViewerActive = false;
         vm.Settings.KeyBindings.Add(new KeyBindingItem(Key.F5, ModifierKeys.Shift, AppCommand.JumpList, "jumplist"));
         check(vm.Fn05Label == "パス選択" && vm.Fn06Label == "", "File pane displays configured Shift function and hides unassigned slots");

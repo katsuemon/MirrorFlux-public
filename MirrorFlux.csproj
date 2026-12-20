@@ -28,7 +28,6 @@
     <Resource Include="icon/mf_icon.ico" />
     <EmbeddedResource Include="Assets/Gme/*" />
     <EmbeddedResource Include="Assets/Rar/*" />
-    <EmbeddedResource Include="Assets/Image/*" />
     <EmbeddedResource Include="Assets/Lha/*" />
     <EmbeddedResource Include="Assets/Ymfm/*" />
     <EmbeddedResource Include="Assets/Chips/*" />
@@ -42,12 +41,11 @@
          Exclude both the managed caller and proprietary native SNI from distribution. -->
     <PackageReference Include="System.Data.SqlClient" Version="4.9.1" ExcludeAssets="all" PrivateAssets="all" />
     <PackageReference Include="runtime.win-x64.runtime.native.System.Data.SqlClient.sni" Version="4.4.0" ExcludeAssets="all" PrivateAssets="all" />
-    <!-- Use the managed wrapper; ship the reviewed no-AVC/HEVC native build instead. -->
-    <PackageReference Include="Magick.NET-Q8-x64" Version="14.17.2" ExcludeAssets="native" />
     <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
     <PackageReference Include="Markdig" Version="1.5.0" />
     <PackageReference Include="NAudio" Version="3.3.0" />
     <ProjectReference Include="third_party/SharpCompress/SharpCompress.csproj" />
+    <ProjectReference Include="third_party/Iris/ImageLoading/ImageLoading.csproj" />
     <PackageReference Include="System.IO.Ports" Version="10.0.14" />
   </ItemGroup>
 </Project>

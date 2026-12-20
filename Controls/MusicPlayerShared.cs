@@ -6,6 +6,13 @@ namespace MirrorFlux.Controls;
 /// <summary>サウンドビューアとサウンドバーで共通の、再生状態の表記と操作。</summary>
 internal static class MusicPlayerShared
 {
+    /// <summary>両方の音楽画面から同じPC再生音量を5ポイントずつ変更する。</summary>
+    public static int ChangeVolume(IMusicPlaybackService player, int direction)
+    {
+        player.VolumePercent = Math.Clamp(player.VolumePercent + direction * 5, 0, 100);
+        return player.VolumePercent;
+    }
+
     /// <summary>状態表示の文字（PAUSE / PLAY / STOP）。</summary>
     public static string StatusText(MusicPlaybackSnapshot snapshot) =>
         snapshot.IsPaused ? "PAUSE" : snapshot.IsPlaying ? "PLAY" : "STOP";

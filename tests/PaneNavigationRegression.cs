@@ -11,6 +11,7 @@ internal static class PaneNavigationRegression
     {
         void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
         var keys=new KeyBindingService();
+        keys.ApplyBindings(new MirrorFlux.Models.AppSettings().KeyBindings);
         Check(keys.TryResolve(Key.Left,ModifierKeys.None,out var left)&&left.Command==AppCommand.ParentLeft,"Default left key");
         Check(keys.TryResolve(Key.Right,ModifierKeys.None,out var right)&&right.Command==AppCommand.ParentRight,"Default right key");
         var combinedLeft = left; var combinedRight = right;
@@ -37,15 +38,72 @@ internal static class PaneNavigationRegression
         var tabSettings = SettingsIniReader.Parse(SettingsIniWriter.Serialize(new MirrorFlux.Models.AppSettings()));
         var tabKeys = new KeyBindingService(); tabKeys.ApplyBindings(tabSettings.KeyBindings);
         Check(tabKeys.TryResolve(Key.Tab, ModifierKeys.None, out var tab) && tab.Command == AppCommand.SwitchPane, "Tab INI default roundtrip");
-        Check(tabKeys.TryResolve(Key.Tab, ModifierKeys.Shift, out var shiftTab) && shiftTab.Command == AppCommand.SwitchPane, "Shift Tab INI default roundtrip");
+        Check(!tabKeys.TryResolve(Key.Tab, ModifierKeys.Shift, out _), "Shift Tab is not assigned by default");
+        // Compare explicit template entries without SettingsIniReader's compatibility additions.
+        var explicitBindings = new List<MirrorFlux.Models.KeyBindingItem>();
+        bool fileSection = false;
+        foreach (var line in File.ReadLines("mf.default.ini"))
+        {
+            string text = line.Trim();
+            if (text.StartsWith('[')) fileSection = text == "[keys.file]";
+            else if (fileSection && IniKeyParser.TryParseLine(text, out var parsed)) explicitBindings.Add(parsed!);
+        }
+        Dictionary<(Key, ModifierKeys), ResolvedCommand> ExplicitMap(IEnumerable<MirrorFlux.Models.KeyBindingItem> bindings)
+        {
+            var service = new KeyBindingService();
+            var map = (Dictionary<(Key, ModifierKeys), ResolvedCommand>)typeof(KeyBindingService)
+                .GetField("_bindings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(service)!;
+            map.Clear(); service.ApplyBindings(bindings); return map;
+        }
+        var templateMap = ExplicitMap(explicitBindings);
+        var modelMap = ExplicitMap(new MirrorFlux.Models.AppSettings().KeyBindings);
+        var baseline = new KeyBindingService();
+        baseline.ApplyBindings(new MirrorFlux.Models.AppSettings().KeyBindings);
+        bool Same(ResolvedCommand a, ResolvedCommand b) => a.Command == b.Command &&
+            (a.FollowingCommands ?? []).Select(c => c.Command).SequenceEqual((b.FollowingCommands ?? []).Select(c => c.Command));
+        foreach (var key in Enum.GetValues<Key>().Distinct())
+        foreach (int flags in Enumerable.Range(0, 8))
+        {
+            var modifiers = (ModifierKeys)flags;
+            if (!baseline.TryResolve(key, modifiers, out var expected)) continue;
+            Check(templateMap.TryGetValue((key, modifiers), out var actual) && Same(actual, expected), $"Template explicitly covers {key}/{modifiers}");
+        }
+        Check(templateMap.Count == modelMap.Count && templateMap.All(pair => modelMap.TryGetValue(pair.Key, out var other) && Same(pair.Value, other)), "Template and model defaults match");
+        foreach (var cmd in new[] { AppCommand.MoveUp, AppCommand.MoveDown, AppCommand.MovePageUp, AppCommand.MovePageDown, AppCommand.MoveHome, AppCommand.MoveEnd })
+        {
+            var movement = new MirrorFlux.Models.KeyBindingItem(Key.H, ModifierKeys.Control, cmd, cmd.ToString().ToLowerInvariant());
+            Check(IniKeyParser.TryParseLine(IniKeyParser.FormatLine(movement), out var parsed) && parsed!.Command == cmd, $"Movement command roundtrip {cmd}");
+        }
+        IniKeyParser.TryParseLine(">KEY_\\ ---- &none;", out var disabledYen);
+        var aliasMap = ExplicitMap([disabledYen!]);
+        Check(aliasMap[(Key.OemBackslash, ModifierKeys.None)].Command == AppCommand.None && !aliasMap.ContainsKey((Key.Oem5, ModifierKeys.None)), "Backslash mapping does not implicitly bind OEM5");
         string root=Path.Combine(Path.GetTempPath(),"mf-pane-"+Guid.NewGuid().ToString("N"));
         string child=Path.Combine(root,"child");Directory.CreateDirectory(child);File.WriteAllText(Path.Combine(child,"file.txt"),"test");
         try
         {
+            var strictPath = Path.Combine(root, "strict.ini");
+            string sparse = "# keep my comments\n[keys.file]\n>KEY_ENTER ---- &extexec;\n>KEY_F2 ---- &mark;\n# >KEY_SPACE ---- &mark;\n";
+            File.WriteAllText(strictPath, sparse);
+            var strictStore = new SettingsStore(strictPath);
+            var sparseSettings = strictStore.Load().Settings;
+            Check(File.ReadAllText(strictPath) == sparse && sparseSettings.KeyBindings.Count == 2, "Load does not append missing keys or rewrite INI");
+            var sparseKeys = new KeyBindingService(); sparseKeys.ApplyBindings(sparseSettings.KeyBindings);
+            Check(!sparseKeys.TryResolve(Key.Space, ModifierKeys.None, out _) && !sparseKeys.TryResolve(Key.Up, ModifierKeys.None, out _), "Commented and undefined keys remain disabled");
+            Check(!sparseKeys.TryResolve(Key.Enter, ModifierKeys.Control, out _) && !sparseKeys.TryResolve(Key.Enter, ModifierKeys.Shift, out _), "Enter does not fall back for undefined modifiers");
+            Check(!FunctionKeyBindings.TryResolve(sparseSettings.KeyBindings, 4, ModifierKeys.None, out _), "Unassigned function button has no fallback");
+            Check(strictStore.TrySave(sparseSettings, out _), "Sparse settings save");
+            Check(strictStore.Load().Settings.KeyBindings.Count == 2, "Save and reload do not restore deleted bindings");
+            foreach (string empty in new[] { "", "[keys.file]\n", "[keys.file]\n# >KEY_F2 ---- &mark;\n", "[keys.file]\n>KEY_F2 ---- &invalid;\n" })
+                Check(SettingsIniReader.Parse(empty).KeyBindings.Count == 0, "Empty or invalid file mappings stay empty");
+            Check(new SettingsStore(Path.Combine(root, "missing.ini")).Load().Settings.KeyBindings.Count == 0, "Missing INI does not activate implicit bindings");
+            Check(!new KeyBindingService().TryResolve(Key.Up, ModifierKeys.None, out _), "Empty resolver has no built-in keys");
+            var noKeys = new MainViewModel(new SettingsStore(Path.Combine(root, "missing.ini")));
+            noKeys.StatusMessage = "unchanged"; await noKeys.ExecuteFunctionKeyAsync(4);
+            Check(noKeys.Fn04Label == "" && noKeys.StatusMessage == "unchanged", "Unassigned function button is blank and inert");
             var vm=new MainViewModel(new SettingsStore(Path.Combine(root,"mf.ini")));
             await vm.LeftPane.LoadAsync(child);await vm.RightPane.LoadAsync(child);vm.ActivateLeftPane();
             await vm.ExecuteAsync(tab);Check(vm.ActivePane == vm.RightPane && vm.RightPane.CurrentPath == child, "Tab switches right without navigation");
-            await vm.ExecuteAsync(shiftTab);Check(vm.ActivePane == vm.LeftPane && vm.LeftPane.CurrentPath == child, "Shift Tab switches left without navigation");
+            await vm.ExecuteAsync(tab);Check(vm.ActivePane == vm.LeftPane && vm.LeftPane.CurrentPath == child, "Tab switches left without navigation");
             vm.LeftPane.SelectedItem=vm.LeftPane.Entries.First(e=>!e.IsParent);
             await vm.ExecuteAsync(right);Check(vm.ActivePane==vm.LeftPane&&vm.LeftPane.CurrentPath==child,"ParentRight does nothing in left pane");
             Check(IniKeyParser.TryParseCommand("paneright",out var switchRight),"Parse right switch");

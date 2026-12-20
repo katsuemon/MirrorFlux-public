@@ -54,5 +54,65 @@ internal static class LhaWriterRegression
         check(!failedLogs.Contains("COPY"), "Failed LHA update emits no successful COPY log");
         check(rejected && before.SequenceEqual(File.ReadAllBytes(archive)) && !Directory.EnumerateFiles(area, "*.tmp.*").Any(),
             "Unrepresentable LHA names fail without replacing the archive or leaving temporary files");
+
+        // 終端の 0 の後ろを 512 バイト単位まで 0 で埋めた古い LZH も開ける。
+        // 以前は LHA リーダーが埋め草を次のヘッダーとして読み「Invalid header size」で開けなかった。
+        string padded = Path.Combine(area, "padded.lzh");
+        byte[] plain = File.ReadAllBytes(archive);
+        File.WriteAllBytes(padded, [.. plain, .. new byte[512 - plain.Length % 512 + 48]]);
+        var paddedNames = ArchiveService.ReadArchiveFilePaths(padded);
+        var paddedData = ArchiveService.ReadArchiveEntryPrefixes(padded, ["random.bin"], 2_000_000);
+        check(paddedNames.Count() == ArchiveService.ReadArchiveFilePaths(archive).Count() &&
+            paddedData.TryGetValue("random.bin", out var paddedRandom) && paddedRandom.SequenceEqual(random),
+            "LHA with zero padding after the end marker lists and extracts entries");
+
+        // レベル 1 ヘッダー（MS-DOS の LHA 2.x 形式）で、終端の後ろに 0 の埋め草がある LZH。
+        string level1 = Path.Combine(area, "LEVEL1.LZH");
+        byte[] body = Encoding.ASCII.GetBytes("level one stored data");
+        File.WriteAllBytes(level1, [.. Level1Stored("README.DOC", body), 0, .. new byte[48]]);
+        var level1Data = ArchiveService.ReadArchiveEntryPrefixes(level1, ["README.DOC"], 1000);
+        check(ArchiveService.ReadArchiveFilePaths(level1).Count() == 1 &&
+            level1Data.TryGetValue("README.DOC", out var level1Body) && level1Body.SequenceEqual(body),
+            "Level-1 LHA with zero padding after the end marker opens");
+
+        // 終端を探す処理は、埋め草がなければ全体を、たどれないファイルでも全体を返す（切り落とさない）。
+        using (var stream = File.OpenRead(padded))
+            check(LhaInputStream.FindArchiveEnd(stream) == plain.Length, "LHA end marker is found before the padding");
+        using (var stream = File.OpenRead(archive))
+            check(LhaInputStream.FindArchiveEnd(stream) == plain.Length, "LHA without padding is kept whole");
+        using (var stream = new MemoryStream(Encoding.ASCII.GetBytes("not an lha archive at all, just text")))
+            check(LhaInputStream.FindArchiveEnd(stream) == stream.Length, "Unparsable data is kept whole");
+    }
+
+    /// <summary>無圧縮（-lh0-）の1項目だけのレベル 1 ヘッダーの LZH を作る（終端の 0 は含まない）。</summary>
+    private static byte[] Level1Stored(string name, byte[] data)
+    {
+        byte[] nameBytes = Encoding.ASCII.GetBytes(name);
+        var header = new List<byte>();
+        header.AddRange("-lh0-"u8.ToArray());
+        header.AddRange(BitConverter.GetBytes((uint)data.Length));   // 圧縮サイズ（拡張ヘッダーなし）
+        header.AddRange(BitConverter.GetBytes((uint)data.Length));   // 元のサイズ
+        header.AddRange(BitConverter.GetBytes(0x1B01B4A7u));         // MS-DOS 日時（1993/08/01）
+        header.Add(0x20);                                            // 属性
+        header.Add(1);                                               // ヘッダーレベル
+        header.Add((byte)nameBytes.Length);
+        header.AddRange(nameBytes);
+        header.AddRange(BitConverter.GetBytes(Crc16(data)));
+        header.Add((byte)'M');                                       // OS ID（MS-DOS）
+        header.AddRange([0, 0]);                                     // 次の拡張ヘッダーなし
+        byte checksum = (byte)header.Sum(b => b);
+        return [(byte)header.Count, checksum, .. header, .. data];
+    }
+
+    /// <summary>LHA が使う CRC-16（多項式 0xA001）。</summary>
+    private static ushort Crc16(byte[] data)
+    {
+        ushort crc = 0;
+        foreach (byte b in data)
+        {
+            crc ^= b;
+            for (int i = 0; i < 8; i++) crc = (ushort)((crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : crc >> 1);
+        }
+        return crc;
     }
 }

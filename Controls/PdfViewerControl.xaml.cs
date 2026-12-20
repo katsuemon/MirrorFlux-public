@@ -1,19 +1,16 @@
-using System;
+using MirrorFlux.Input;
 using System.Collections.Concurrent;
 using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MirrorFlux.Services;
 
 namespace MirrorFlux.Controls;
 
 /// <summary>Windows標準のPDFレンダラーでページを画像にして表示するPDFビューア。ページ送り・ズーム・回転・背景切替を持つ。</summary>
-public partial class PdfViewerControl : UserControl, IViewerControl
+public partial class PdfViewerControl : UserControl, IViewerControl, IImageViewerActions
 {
     /// <summary>PDFビューアで開ける拡張子かを返す。</summary>
     public static bool IsSupportedExtension(string extension) =>
@@ -37,6 +34,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
 
     // 背景の表示モード（黒・市松・白）。
     private int _backgroundMode;
+    private bool _isFlippedHorizontally;
 
     public string FilePath => _currentFilePath;
     public string StatusText { get; private set; } = string.Empty;
@@ -47,9 +45,11 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     public event EventHandler? CloseRequested;
 
     /// <summary>サイズ変更時の再フィットとマウス操作を設定する。</summary>
-    public PdfViewerControl()
+    private readonly ImageViewerCommands _commands;
+    public PdfViewerControl(IEnumerable<ViewerFunctionBinding>? bindings = null)
     {
         InitializeComponent();
+        _commands = new ImageViewerCommands(bindings, ExecuteImageCommand);
         // サイズが変わったら、現在のフィット方法で合わせ直す。
         SizeChanged += (_, _) =>
         {
@@ -60,11 +60,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
         };
         Loaded += (_, _) => Focus();
         // ドラッグで移動し、ダブルクリックで全体表示と横幅合わせを切り替える。
-        _viewport.AttachMouse(RootGrid, this, UpdateTransform, () =>
-        {
-            if (_viewport.FitMode == ViewerFitMode.Window) FitToWidth();
-            else FitToWindow();
-        });
+        _viewport.AttachMouse(RootGrid, this, UpdateTransform, () => _commands.Execute("fit"));
     }
 
     /// <summary>PDFを開く。読み込み中の表示を出し、文書と最初のページの読み込みは非同期で進める。</summary>
@@ -88,6 +84,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
 
         _currentPageIndex = 0;
         _viewport.Reset();
+        _isFlippedHorizontally = false;
 
         // ページの代わりに読み込み中の表示を出す。
         OverlayMessageText.Text = "PDF 読み込み中...";
@@ -364,7 +361,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     {
         if (_currentBitmap is null) return;
 
-        PageImage.Source = ViewerVisuals.Transform(_currentBitmap, _viewport.RotationDegrees);
+        PageImage.Source = ViewerVisuals.Transform(_currentBitmap, _viewport.RotationDegrees, _isFlippedHorizontally);
     }
 
     /// <summary>描画を止め、キャッシュと文書を解放する。</summary>
@@ -422,7 +419,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     // ここからズームとフィットの処理。
 
     /// <summary>ページ全体が画面に収まるように合わせる。</summary>
-    private void FitToWindow()
+    public void FitToWindow()
     {
         if (_currentBitmap is null || !_viewport.FitWindow(new Size(ActualWidth, ActualHeight), 16)) return;
         UpdateTransform();
@@ -430,7 +427,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     }
 
     /// <summary>ページの横幅を画面に合わせる。</summary>
-    private void FitToWidth()
+    public void FitToWidth()
     {
         if (_currentBitmap is null || !_viewport.FitWidth(new Size(ActualWidth, ActualHeight), 24)) return;
         UpdateTransform();
@@ -438,7 +435,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     }
 
     /// <summary>等倍表示にする。</summary>
-    private void SetZoom100()
+    public void SetZoom100()
     {
         if (_currentBitmap is null) return;
 
@@ -448,7 +445,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     }
 
     /// <summary>指定点を中心に拡大縮小し、必要なら高解像度で描き直す。</summary>
-    private void ZoomAt(double factor, Point center)
+    public void ZoomAt(double factor, Point center)
     {
         if (_currentBitmap is null) return;
 
@@ -469,7 +466,13 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     // ここから回転と背景の処理。
 
     /// <summary>右へ90度回転し、フィット表示中は合わせ直す。</summary>
-    private void RotateRight()
+    public void FlipHorizontal()
+    {
+        _isFlippedHorizontally = !_isFlippedHorizontally;
+        ApplyBitmapSource(); UpdateStatus();
+    }
+
+    public void RotateRight()
     {
         _viewport.RotateRight();
         ApplyBitmapSource();
@@ -479,7 +482,7 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     }
 
     /// <summary>背景を黒・市松・白の順に切り替える。</summary>
-    private void CycleBackground()
+    public void CycleBackground()
     {
         _backgroundMode = ViewerVisuals.CycleBackground(RootGrid, this, _backgroundMode);
     }
@@ -538,99 +541,25 @@ public partial class PdfViewerControl : UserControl, IViewerControl
     // ここからキーボード操作の処理。
 
     /// <summary>ビューアのキー操作を処理する。処理したら true を返す。</summary>
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        // キーを操作に変換し、スクロール操作ならページを動かす。
-        var action = ViewerInput.Map(ViewerInput.Normalize(e), Keyboard.Modifiers,
-            hasWidthFit: true, hasFlip: false);
-        Point pan = ViewerInput.PanDelta(action);
-        if (pan != new Point(0, 0))
-        {
-            _viewport.Pan(pan.X, pan.Y);
-            UpdateTransform();
-            UpdateStatus();
-            return true;
-        }
+    public bool HandleKeyDown(KeyEventArgs e) => _commands.HandleKey(e.NormalizedKey(), Keyboard.Modifiers);
+    public void ExecuteFunctionKey(int number) => _commands.Execute(number);
 
-        // それ以外の操作を実行する。
-        switch (action)
+    internal void ExecuteImageCommand(string command)
+    {
+        if (_commands.ExecuteCommon(this, command)) return;
+        switch (command)
         {
-            case ViewerKeyAction.Close:
-                CloseRequested?.Invoke(this, EventArgs.Empty);
-                break;
-            case ViewerKeyAction.Previous: NavigatePage(-1); break;
-            case ViewerKeyAction.Next: NavigatePage(1); break;
-            case ViewerKeyAction.First: NavigateToPage(0); break;
-            case ViewerKeyAction.Last: NavigateToPage(_pageCount - 1); break;
-            case ViewerKeyAction.ZoomIn: ZoomAt(1.25, new Point(ActualWidth / 2, ActualHeight / 2)); break;
-            case ViewerKeyAction.ZoomOut: ZoomAt(0.8, new Point(ActualWidth / 2, ActualHeight / 2)); break;
-            case ViewerKeyAction.FitWindow: FitToWindow(); break;
-            case ViewerKeyAction.FitWidth: FitToWidth(); break;
-            case ViewerKeyAction.ActualSize: SetZoom100(); break;
-            case ViewerKeyAction.RotateRight: RotateRight(); break;
-            case ViewerKeyAction.CycleBackground: CycleBackground(); break;
-            default: return false;
+            case "previous": NavigatePage(-1); break;
+            case "next": NavigatePage(1); break;
+            case "first": NavigateToPage(0); break;
+            case "last": NavigateToPage(_pageCount - 1); break;
+            case "reload": _ = LoadDocumentAndFirstPageAsync(_currentFilePath); break;
         }
-        return true;
     }
-
-    /// <summary>ファンクションキーの操作を実行する。</summary>
-    public void ExecuteFunctionKey(int keyNumber)
+    public bool IsFitToWindow => _viewport.FitMode == ViewerFitMode.Window;
+    public void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);
+    public void PanImage(double x, double y)
     {
-        // 番号ごとに、ヘルプ・フィット切替・ページ移動・幅合わせ・縮小・回転・背景・再読込・外部アプリで開く・閉じるを実行する。
-        switch (keyNumber)
-        {
-            case 1:
-                MessageBox.Show(
-                    "PDFビューアー操作一覧:\n\n" +
-                    "  [Enter / Esc / Q / V / F12] 閉じて一覧へ戻る\n" +
-                    "  [← / → / ↑ / ↓ / Space / BackSpace / F3 / F4] 前ページ / 次ページ\n" +
-                    "  [Shift + ↑ / ↓ / ← / →] ページのスクロール移動\n" +
-                    "  [PageUp / PageDn / + / -] 拡大 / 縮小ズーム\n" +
-                    "  [Home / End] 最初のページ / 最後のページ\n" +
-                    "  [0 / F2] 全体フィット / 等倍トグル\n" +
-                    "  [W / F5] 横幅に合わせる (Fit Width)\n" +
-                    "  [F6] 縮小ズーム\n" +
-                    "  [R / F7] 90度時計回り回転\n" +
-                    "  [B / F8] 背景切替 (黒 / 市松 / 白)\n" +
-                    "  [F9] 再読込\n" +
-                    "  [F10] 既定の外部アプリで開く\n",
-                    "PDFビューアー ヘルプ",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-                break;
-            case 2:
-                if (_viewport.FitMode == ViewerFitMode.Window) SetZoom100();
-                else FitToWindow();
-                break;
-            case 3:
-                NavigatePage(-1);
-                break;
-            case 4:
-                NavigatePage(1);
-                break;
-            case 5:
-                FitToWidth();
-                break;
-            case 6:
-                ZoomAt(0.8, new Point(ActualWidth / 2, ActualHeight / 2));
-                break;
-            case 7:
-                RotateRight();
-                break;
-            case 8:
-                CycleBackground();
-                break;
-            case 9:
-                _ = LoadDocumentAndFirstPageAsync(_currentFilePath);
-                break;
-            case 10:
-                ViewerVisuals.OpenWithDefaultApp(_currentFilePath);
-                break;
-            case 12:
-                CloseRequested?.Invoke(this, EventArgs.Empty);
-                break;
-        }
+        _viewport.Pan(x, y); UpdateTransform(); UpdateStatus();
     }
 }
-

@@ -23,6 +23,7 @@ public partial class ViewerHost : UserControl
 
     public event EventHandler? StatusChanged;
     public event EventHandler? CloseRequested;
+    public event EventHandler? MusicDriveRequested;
     public event Action<int>? TextFileNavigationRequested;
 
     public ViewerHost()
@@ -36,15 +37,16 @@ public partial class ViewerHost : UserControl
     /// </summary>
     public bool Open(
         string filePath,
+        Models.AppSettings settings,
         bool forceGraphicViewer = false,
         bool forceTextViewer = false,
         bool forceVgmPlayer = false,
         bool forcePdfViewer = false,
         bool forceHexViewer = false,
         FilePaneViewModel? sourcePane = null,
-        bool forceVideoViewer = false,
-        Models.AppSettings? settings = null)
+        bool forceVideoViewer = false)
     {
+        ArgumentNullException.ThrowIfNull(settings);
         // HEX 指定はテキストビューア指定を兼ねる。前のビューアを閉じてからファイルを確かめる。
         forceTextViewer |= forceHexViewer;
         CloseViewer();
@@ -58,9 +60,7 @@ public partial class ViewerHost : UserControl
 
         // 修飾キーなしの拡張子関連付けが動画ビューアになっているかを調べる。
         IViewerControl viewer;
-        settings ??= new Models.AppSettings();
-        bool configuredVideo = settings.ExtBindings.FirstOrDefault(b => b.Extension.Equals(ext, StringComparison.OrdinalIgnoreCase)
-            && b.Modifiers == ModifierKeys.None)?.Command == Input.AppCommand.VideoViewer;
+        bool configuredVideo = Input.ExtensionBindings.Resolve(settings.ExtBindings, ext, ModifierKeys.None)?.Command == Input.AppCommand.VideoViewer;
         // 動画ビューア。指定されたか、他の指定がなく拡張子が動画ビューアに関連付けられているとき。
         if (forceVideoViewer || (!forceTextViewer && !forceGraphicViewer && !forcePdfViewer && !forceVgmPlayer && configuredVideo))
         {
@@ -73,6 +73,7 @@ public partial class ViewerHost : UserControl
             Services.Music.MusicPlaybackService.Instance.CanOpenFullViewer(filePath))
         {
             var musicPlayer = new MusicPlayerControl(Services.Music.MusicPlaybackService.Instance, sourcePane, settings.ViewerKeyBindings);
+            musicPlayer.DriveRequested += (_, _) => MusicDriveRequested?.Invoke(this, EventArgs.Empty);
             if (!musicPlayer.Load(filePath))
             {
                 return false;
@@ -86,7 +87,7 @@ public partial class ViewerHost : UserControl
         // PDF ビューア、画像ビューアの順に拡張子で判定し、どれでもなければテキストビューアで開く。
         else if (forcePdfViewer || (!forceTextViewer && !forceGraphicViewer && PdfViewerControl.IsSupportedExtension(ext)))
         {
-            var pdfViewer = new PdfViewerControl();
+            var pdfViewer = new PdfViewerControl(settings.ViewerKeyBindings);
             if (!pdfViewer.Load(filePath))
             {
                 return false;
@@ -95,7 +96,7 @@ public partial class ViewerHost : UserControl
         }
         else if (forceGraphicViewer || (!forceTextViewer && GraphicViewerControl.IsSupportedExtension(ext)))
         {
-            var graphicViewer = new GraphicViewerControl();
+            var graphicViewer = new GraphicViewerControl(settings.ViewerKeyBindings, settings.ImageEditorPath);
             if (!graphicViewer.Load(filePath))
             {
                 return false;
@@ -104,7 +105,7 @@ public partial class ViewerHost : UserControl
         }
         else
         {
-            var textViewer = new TextViewerControl();
+            var textViewer = new TextViewerControl(settings.ViewerKeyBindings);
             if (!textViewer.Load(filePath, forceHexViewer ? true : forceTextViewer ? false : null))
             {
                 return false;

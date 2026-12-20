@@ -1,9 +1,10 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using MirrorFlux.Services;
 using MirrorFlux.Services.Music;
+using MirrorFlux.Input;
 
 namespace MirrorFlux.Controls;
 
@@ -17,6 +18,7 @@ public partial class MiniPlayerControl : UserControl
     private readonly DispatcherTimer _renderTimer;
     private readonly MusicPlaybackHooks _hooks;
     public event Action? ExpandRequested;
+    public event Action<int>? VolumeChanged;
 
     public MiniPlayerControl() : this(MusicPlaybackService.Instance) { }
     /// <summary>再生サービスとつなぎ、更新タイマーと表示状態の切り替えを用意する。</summary>
@@ -127,20 +129,19 @@ public partial class MiniPlayerControl : UserControl
         PlayStatusText.Text = status;
         PlayStatusText.Foreground = statusBrush;
         PauseIcon.Text = snapshot.IsPaused ? "" : "";
-        SevenSegmentTime.Text = time;
-        // 複数曲の形式なら曲番号と曲送りボタンを出す。曲数が255を超えるときは3桁の16進で表す。
+        // 複数曲の形式なら、上段に曲番号と曲送りボタンを出し、時間は経過時間だけにして幅を空ける。
+        // 曲数が255を超えるときは3桁の16進で表す。時間の開始位置と一時停止・停止・拡大ボタンは VGM と同じ位置のまま動かさない。
         bool showSubsong = HasSubsongs(snapshot);
-        SubsongPanel.Visibility = showSubsong ? Visibility.Visible : Visibility.Collapsed;
+        SevenSegmentTime.Text = showSubsong ? MusicDisplayDrawing.FormatTime(snapshot.CurrentTime) : time;
+        SubsongText.Visibility = showSubsong ? Visibility.Visible : Visibility.Collapsed;
         TrackButtonsPanel.Visibility = showSubsong ? Visibility.Visible : Visibility.Collapsed;
         PauseButton.Margin = showSubsong ? new Thickness(0) : new Thickness(2, 0, 0, 0);
         int trackDigits = snapshot.TrackCount > 0xff ? 3 : 2;
-        SubsongText.Width = trackDigits == 3 ? 66 : 48;
+        // 「01/01」は約42.7px、「100/100」は約60.7px。
+        SubsongText.Width = trackDigits == 3 ? 61 : 43;
         string trackFormat = trackDigits == 3 ? "X3" : "X2";
         SubsongText.Text = $"{(snapshot.TrackIndex + 1).ToString(trackFormat)}/{snapshot.TrackCount.ToString(trackFormat)}";
-        PlayStatusText.Width = showSubsong ? 34 : double.NaN;
-        PlayStatusText.TextAlignment = TextAlignment.Left;
-        PlayStatusText.Margin = new Thickness(0, 0, showSubsong ? 4 : 6, 0);
-        TitleText.Text = snapshot.Title;
+        TitleText.Text = ScreenText.Compose(snapshot.Title);
         // スペクトラムだけの音声ファイルか、チャンネル表示のあるチップチューンかで表示を切り替える。
         bool spectrumOnly = snapshot.UseSpectrumOnly;
         ChiptuneHeaderPanel.Visibility = spectrumOnly ? Visibility.Collapsed : Visibility.Visible;
@@ -154,7 +155,7 @@ public partial class MiniPlayerControl : UserControl
             StreamPlayStatusText.Text = status;
             StreamPlayStatusText.Foreground = statusBrush;
             StreamSevenSegmentTime.Text = time;
-            StreamTitleText.Text = snapshot.Title;
+            StreamTitleText.Text = ScreenText.Compose(snapshot.Title);
 
             double progress = snapshot.TotalTime > TimeSpan.Zero
                 ? Math.Clamp(snapshot.CurrentTime.TotalSeconds / snapshot.TotalTime.TotalSeconds, 0, 1)
@@ -182,36 +183,29 @@ public partial class MiniPlayerControl : UserControl
         MeterDisplay.SetLevels(levels, Array.Empty<string>(), snapshot.IsPaused, envelopeTimed);
         PanDisplay.SetPanLevels(panLeft, panRight, panActive);
     }
-    /// <summary>
-    /// 再生中のサウンドバーの Ctrl キー操作を処理する。
-    /// P で一時停止、S で停止、M でサウンドビューア表示、↑↓で曲送り、←→で5秒シーク。
-    /// キーリピートでは切り替え系を繰り返さない。処理したら真を返す。
-    /// </summary>
-    internal bool HandleShortcut(Key key, ModifierKeys modifiers, bool repeat)
+    /// <summary>[keys.file]で解決された命令を実行する。固定キーの補完はしない。</summary>
+    internal bool ExecuteCommand(AppCommand command, bool repeat = false)
     {
-        if (modifiers != ModifierKeys.Control || !_player.IsPlaying) return false;
-        switch (key)
+        if (!_player.IsPlaying || !SoundBarCommands.IsCommand(command)) return false;
+        if (repeat && command is not (AppCommand.SoundBackward or AppCommand.SoundForward or AppCommand.VolumeUp or AppCommand.VolumeDown)) return true;
+        switch (command)
         {
-            case Key.P:
-                if (!repeat) _player.TogglePause();
+            case AppCommand.VolumeUp:
+            case AppCommand.VolumeDown:
+                int volume = MusicPlayerShared.ChangeVolume(_player, command == AppCommand.VolumeUp ? 1 : -1);
+                VolumeChanged?.Invoke(volume);
                 return true;
-            case Key.S:
-                if (!repeat) _player.Stop();
-                return true;
-            case Key.M:
-                if (!repeat) ExpandRequested?.Invoke();
-                return true;
-            case Key.Up:
-            case Key.Down:
-                if (!repeat) SelectRelativeTrack(key == Key.Up ? -1 : 1);
-                return true;
-            case Key.Left:
-            case Key.Right:
+            case AppCommand.SoundPause: _player.TogglePause(); return true;
+            case AppCommand.SoundStop: _player.Stop(); return true;
+            case AppCommand.SoundExpand: ExpandRequested?.Invoke(); return true;
+            case AppCommand.SoundPrevious: SelectRelativeTrack(-1); return true;
+            case AppCommand.SoundNext: SelectRelativeTrack(1); return true;
+            case AppCommand.SoundBackward:
+            case AppCommand.SoundForward:
                 var snapshot = _player.GetSnapshot();
                 if (snapshot.TotalTime <= TimeSpan.Zero) return false;
-                return MusicPlayerShared.SeekRelative(_player, snapshot, key == Key.Left ? -5 : 5);
-            default:
-                return false;
+                return MusicPlayerShared.SeekRelative(_player, snapshot, command == AppCommand.SoundBackward ? -5 : 5);
+            default: return false;
         }
     }
 

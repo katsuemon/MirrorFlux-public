@@ -38,17 +38,17 @@ internal static class ViewerViewportRegression
         check(pdf.PanY == 68 && pdf.FitMode == ViewerFitMode.Width,
             "PDF wheel scrolling retains width fit mode");
 
-        check(ViewerInput.Map(Key.Left, ModifierKeys.None, false, true) == ViewerKeyAction.Previous &&
-              ViewerInput.Map(Key.Left, ModifierKeys.Shift, true, false) == ViewerKeyAction.PanRight &&
-              ViewerInput.PanDelta(ViewerKeyAction.PanRight) == new Point(64, 0),
-            "shared arrow mapping preserves navigation and shift panning");
-        check(ViewerInput.Map(Key.W, ModifierKeys.None, true, false) == ViewerKeyAction.FitWidth &&
-              ViewerInput.Map(Key.W, ModifierKeys.None, false, true) == ViewerKeyAction.None &&
-              ViewerInput.Map(Key.H, ModifierKeys.None, false, true) == ViewerKeyAction.FlipHorizontal &&
-              ViewerInput.Map(Key.H, ModifierKeys.None, true, false) == ViewerKeyAction.None,
-            "shared key mapping keeps PDF width fit and image flip distinct");
-        check(ViewerInput.Map(Key.R, ModifierKeys.Shift, true, false) == ViewerKeyAction.None &&
-              ViewerInput.Map(Key.R, ModifierKeys.None, true, false) == ViewerKeyAction.RotateRight,
-            "rotation shortcut still requires no modifiers");
+        string? command = null;
+        var input = new ImageViewerCommands(MirrorFlux.Input.ViewerFunctionBindings.CreateDefaults(), c => command = c);
+        input.HandleKey(Key.Left, ModifierKeys.None);
+        check(command == "previous", "Shared image arrow navigates");
+        input.HandleKey(Key.Left, ModifierKeys.Shift);
+        check(command == "panleft", "Shared image Shift arrow pans");
+        input.HandleKey(Key.W, ModifierKeys.None);
+        check(command == "fitwidth", "Both image types expose width fit");
+        input.HandleKey(Key.H, ModifierKeys.None);
+        check(command == "flip", "Both image types expose flip");
+        input.HandleKey(Key.Subtract, ModifierKeys.None);
+        check(command == "zoomout", "Numpad minus uses configured minus binding");
     }
 }
